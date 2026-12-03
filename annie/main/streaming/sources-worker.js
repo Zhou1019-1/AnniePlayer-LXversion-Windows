@@ -104,7 +104,7 @@ function createSandbox(sourceId, scriptInfo, identity) {
 
   const lxApi = {
     EVENT_NAMES,
-    env: 'desktop',
+    env: 'any-listen',
     version: '2.0.0',
     currentScriptInfo: scriptInfo,
     /* V4.6：安妮播放器指纹——音源验证宿主身份用（洛雪无此字段） */
