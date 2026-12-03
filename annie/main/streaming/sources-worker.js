@@ -163,6 +163,11 @@ function createSandbox(sourceId, scriptInfo, identity) {
     module: undefined,
     exports: undefined,
   };
+  // 洛雪自定义音源运行在 Chromium 隐藏窗口；仅给第三方源补最小浏览器全局，避免脚本用 typeof 探测时误判 Node vm。
+  if (!identity) {
+    sandbox.document = {};
+    sandbox.navigator = {};
+  }
   sandbox.globalThis = sandbox;
   return { sandbox, state };
 }
