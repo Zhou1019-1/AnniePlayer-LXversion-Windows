@@ -19,6 +19,7 @@ const path = require('path');
 const vm = require('vm');
 const crypto = require('crypto');
 const { httpFetch } = require('./lx-http');
+const unseal = require('./unseal');
 
 let _dir = '';
 let _annieHs = null; // V4.6：安妮音源心跳参数（init 消息带入，挂 lxApi 供音源验证）
@@ -77,7 +78,11 @@ function aesEncrypt(data, mode, key, iv) {
 
 /* ---------------- LX API 沙箱（与迁移前逐字段一致） ---------------- */
 function createSandbox(sourceId, scriptInfo, identity) {
-  const state = { requestHandler: null, initedHandler: null };
+  /* initedFired：插件是否已经 send('inited')。
+   * 用途见 loadRuntime 末尾——「handler 已注册」≠「插件可用」：
+   * 安妮独家音源在 boot() 里先 await 心跳通过才置位内部 ATTESTED，
+   * 期间任何 musicUrl 都会被插件按「宿主心跳未通过」拒掉（实测窗口 ~300ms）。 */
+  const state = { requestHandler: null, initedHandler: null, initedFired: false };
   const EVENT_NAMES = {
     request: 'request',
     inited: 'inited',
@@ -123,6 +128,7 @@ function createSandbox(sourceId, scriptInfo, identity) {
         return Promise.resolve().then(() => state.requestHandler(data));
       }
       if (eventName === EVENT_NAMES.inited) {
+        state.initedFired = true;
         return Promise.resolve();
       }
       return Promise.reject(new Error('未知事件: ' + eventName));
@@ -173,7 +179,14 @@ async function loadRuntime(entry) {
   const raw = fs.readFileSync(file, 'utf8');
   // V4.6.1：剥掉文件头标识块（独家源）；无标识块 = 洛雪类第三方源，原样执行
   const ident = stripIdentityBlock(raw);
-  const script = ident.script;
+  // V4.6.2：加密容器插件（标头 `#@ecy`）——正文是 /*BASE64:…*/ 单行容器，先解封成明文再执行。
+  // 普通混淆插件不含该标记 → script 就是原文，老路径一个字节都不动。
+  let script = ident.script;
+  let sealed = false;
+  if (unseal.isSealed(raw)) {
+    script = await unseal.decrypt(raw);
+    sealed = true;
+  }
   const info = { name: entry.name, version: entry.version, description: entry.description, author: entry.author };
   const { sandbox, state } = createSandbox(entry.id, info, ident.stripped ? { tag: ident.tag, ver: ident.ver } : null);
   try {
@@ -200,7 +213,16 @@ async function loadRuntime(entry) {
     _runtimes.delete(entry.id);
     throw new Error('音源脚本未注册请求处理器 (lx.on("request", ...))');
   }
-  _runtimes.set(entry.id, { handler: state.requestHandler, info, exclusive: !!ident.stripped, tag: ident.tag, ver: ident.ver });
+  /* 「handler 已注册」≠「插件可用」：安妮独家音源顶层同步注册 on('request')，但真正的就绪
+   * 标志在 boot() 里 await 心跳之后才置位 —— 这期间来的 musicUrl 会被插件按
+   * 「宿主心跳未通过」拒掉（实测 ~300ms 窗口，启用音源后立刻播放 / 启动恢复播放会撞上）。
+   * 所以再等 send('inited')：正常插件首轮就发，最坏等 800ms。 */
+  let waitedInit = 0;
+  while (!state.initedFired && waitedInit < 800) {
+    await new Promise((r) => setTimeout(r, 50));
+    waitedInit += 50;
+  }
+  _runtimes.set(entry.id, { handler: state.requestHandler, info, exclusive: !!ident.stripped, tag: ident.tag, ver: ident.ver, sealed });
   if (state.initedHandler) {
     try { Promise.resolve(state.initedHandler({ status: true, sources: {} })).catch(() => { }); } catch { }
   }
