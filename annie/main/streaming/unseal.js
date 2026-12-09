@@ -27,11 +27,35 @@ const EXE_NAME = process.platform === 'win32' ? 'annie-unseal.exe' : 'annie-unse
 let _binPath = null; // '' = 已确认不存在
 let _binChecked = false;
 
-/** 是否为加密容器插件（标头标记优先，容器正文兜底） */
+/** 是否为加密容器插件：头部 `#@ecy` 为唯一权威判据；
+ *  正文兜底只认「结构成立」的容器（`/*BASE64:` … 且 base64 解出 `ANNIEPLG` 魔数），
+ *  避免普通音源正文里恰好出现 `/*BASE64:` 字面量就被送去解密器、进而整源加载失败。 */
 function isSealed(script) {
-  const head = String(script || '').slice(0, 4096);
-  if (ECY_LINE_RE.test(head)) return true;
-  return String(script || '').indexOf(CONTAINER_MARK) >= 0;
+  const text = String(script || '');
+  if (ECY_LINE_RE.test(text.slice(0, 4096))) return true;
+  return looksLikeContainer(text);
+}
+
+/** 头部是否有 `#@ecy` 标记（容器解不开时据此区分「真坏了」还是「误判」） */
+function hasHeaderMarker(script) {
+  return ECY_LINE_RE.test(String(script || '').slice(0, 4096));
+}
+
+/** 容器结构自检：只解前 16 字节，够判魔数，不把整份 base64 解一遍 */
+function looksLikeContainer(text) {
+  const at = text.indexOf(CONTAINER_MARK);
+  if (at < 0) return false;
+  const from = at + CONTAINER_MARK.length;
+  const end = text.indexOf('*/', from);
+  if (end < 0) return false;
+  const b64 = text.slice(from, end).replace(/\s+/g, '');
+  if (b64.length < 64) return false;
+  try {
+    const head = Buffer.from(b64.slice(0, 16), 'base64');
+    return head.length >= 8 && head.subarray(0, 8).toString('latin1') === 'ANNIEPLG';
+  } catch {
+    return false;
+  }
 }
 
 /** 读取容器版本标记（诊断用），无则 '' */
@@ -128,4 +152,4 @@ function decrypt(script, opts) {
   });
 }
 
-module.exports = { isSealed, available, decrypt, containerTag, resolveBinary };
+module.exports = { isSealed, hasHeaderMarker, available, decrypt, containerTag, resolveBinary };

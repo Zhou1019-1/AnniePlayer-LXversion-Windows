@@ -585,12 +585,24 @@
 ### 7. 「loaded 回执」≠「插件可用」（2026-12-09 实测修掉）
 - ✅已验证：安妮独家音源顶层**同步**注册 `lx.on('request')`，但就绪标志在 `boot()` 里 `await` 心跳之后才置位。旧实现 `loadRuntime` 只等 handler 注册就回执 `loaded`，此后 **~300ms** 内任何 `musicUrl` 都会被插件按「宿主心跳未通过」拒掉（实测：`loaded` 回执后立刻请求 → REJECT；轮询到 301ms 才出链）。
 - 触发场景：启用音源后立刻播放 / 启动恢复上次播放 / 沙箱重启后排队请求重试。
-- 修法（`sources-worker.js`）：`state.initedFired` 在 `lx.send('inited')` 时置位，`loadRuntime` 回执前再等它，**上限 800ms**（正常插件首轮即发，不额外等）。
-- 修后实测：`loaded` 回执后立刻请求 → **142ms 成功、未重试**；`node scripts/check-syntax.js` 172 文件 0 失败。
+- 修法（`sources-worker.js`）：`state.initedFired` 在 `lx.send('inited')` 时置位，`loadRuntime` 回执前再等它。
+- **只对「安妮独家源（有 `#@` 标识块）或加密容器」等，上限 3s**（评审意见第 1、2 条）：第三方洛雪源不靠 inited 判就绪，无条件等会让每个源白加 ~800ms（`init` 对 entries 是串行循环，实测单个最小源回执 995ms）；独家源则给到 3s，慢就绪写法（实测 1.2s 才 `send('inited')`）也能等到，不再靠请求侧重试。
+- 修后实测（`_tmp-scripts/e2e-review-cases.js`，全部打真实 worker）：旧第三方源 loaded **62ms**、慢就绪独家源 loaded **1283ms 且首个请求即成功**、加密插件 loaded **206ms** 后立刻请求出链；`node scripts/check-syntax.js` 172 文件 0 失败。
 - 安卓侧同源问题已先修（`LxPluginHost.sessionFor` 等 `initedSourcesJson`，不是等 handler 注册）——两端现在语义一致。
+
+### 7.1 `isSealed` 收紧 + 解不开时回退明文（评审意见第 3 条，2026-12-09）
+- 旧判据「正文任意位置出现 `/*BASE64:` 就算容器」会误判普通源（该字面量出现在注释/字符串里即中），而 `decrypt()` 失败后没有回退分支 → **整源加载失败**。
+- 现在（`unseal.js`）：`#@ecy` 头部是唯一权威判据；正文兜底改为**结构校验** `looksLikeContainer()`（取出 `/*BASE64:` … `*/` 的 base64，只解前 16 字节验 `ANNIEPLG` 魔数）。
+- 再加一层兜底（`sources-worker.js:loadRuntime`）：解密抛错时，`hasHeaderMarker()` 为真 → 说明确实标了容器，照旧报错；为假 → 判为误判，打一行 `console.warn` 后**按明文执行**。
+- 实测：正文含 `'/*BASE64:QUJDREVGR0g=*/'` 字面量的普通源 → loaded 58ms、请求正常。
 
 ### 8. 交接状态（2026-12-09）
 - 解密器源码包已**私发作者**：`安妮-unseal-源码包-20261209.zip`（13.1 MB / 45 项，含 `unseal-core/`、`wb/`（种子+白盒表）、`tools/seal.js`/`verify.js`/`check-sealed.js`、`obf/`+`annie-obf.exe`、`linkproxy/`、`android/`、`tools/jsvm/`、README 与交付说明）。
 - 仓库内只保留 Windows 二进制（`native/bin/annie-unseal.exe`）与接线代码；**源码、种子、白盒表一律不入库**。
 - 首批只提交 Windows 端；Android（`D:\AnnieMusic` 仓库）与 iOS/macOS 待各自单独提交。
+- **二进制核对值**（换二进制/打包后复核同源用）：
+  - `native/bin/annie-unseal.exe` 536,064 B
+  - SHA-256 `1ee5eff589d074be413e3f3ba0979604f6392488b5aed36667a5823c6d3fbd3f`
+  - 白盒表指纹 `--fp` → `25b4895618cdfc5d`
+
 

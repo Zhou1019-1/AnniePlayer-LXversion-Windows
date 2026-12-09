@@ -184,8 +184,16 @@ async function loadRuntime(entry) {
   let script = ident.script;
   let sealed = false;
   if (unseal.isSealed(raw)) {
-    script = await unseal.decrypt(raw);
-    sealed = true;
+    try {
+      script = await unseal.decrypt(raw);
+      sealed = true;
+    } catch (e) {
+      // 头部明写了 `#@ecy` = 确实该是容器：解不开就是坏了/被改过，必须报错，不能悄悄按明文跑
+      if (unseal.hasHeaderMarker(raw)) throw e;
+      // 只有正文兜底命中（第三方源里恰好出现 `/*BASE64:` 字面量）→ 回退明文执行，不让整源挂掉
+      console.warn('[lx-source] 容器标记疑似误判，按明文执行: ' + (e && e.message));
+      script = ident.script;
+    }
   }
   const info = { name: entry.name, version: entry.version, description: entry.description, author: entry.author };
   const { sandbox, state } = createSandbox(entry.id, info, ident.stripped ? { tag: ident.tag, ver: ident.ver } : null);
@@ -216,11 +224,16 @@ async function loadRuntime(entry) {
   /* 「handler 已注册」≠「插件可用」：安妮独家音源顶层同步注册 on('request')，但真正的就绪
    * 标志在 boot() 里 await 心跳之后才置位 —— 这期间来的 musicUrl 会被插件按
    * 「宿主心跳未通过」拒掉（实测 ~300ms 窗口，启用音源后立刻播放 / 启动恢复播放会撞上）。
-   * 所以再等 send('inited')：正常插件首轮就发，最坏等 800ms。 */
-  let waitedInit = 0;
-  while (!state.initedFired && waitedInit < 800) {
-    await new Promise((r) => setTimeout(r, 50));
-    waitedInit += 50;
+   *
+   * 只对「安妮独家源（带标识块）或加密容器」等：第三方洛雪源不靠 inited 判就绪，等它等于
+   * 白白拖慢启动（init 对 entries 是串行循环，每个源各加一份等待，实测单个 ~1s）。
+   * 上限给到 3s：慢就绪的独家源（实测有 1.2s 才 send('inited') 的写法）也能等到，不再靠请求侧重试。 */
+  if (ident.stripped || sealed) {
+    let waitedInit = 0;
+    while (!state.initedFired && waitedInit < 3000) {
+      await new Promise((r) => setTimeout(r, 50));
+      waitedInit += 50;
+    }
   }
   _runtimes.set(entry.id, { handler: state.requestHandler, info, exclusive: !!ident.stripped, tag: ident.tag, ver: ident.ver, sealed });
   if (state.initedHandler) {
