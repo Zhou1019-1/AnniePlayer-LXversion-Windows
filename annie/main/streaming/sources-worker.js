@@ -21,6 +21,19 @@ const crypto = require('crypto');
 const { httpFetch } = require('./lx-http');
 const unseal = require('./unseal');
 
+/* 启动自检（fail-closed）：本进程必须真的禁用字符串代码生成。
+ * 整条安全边界依赖 fork 时带的 --disallow-code-generation-from-strings——它会连同
+ * 「宿主函数 .constructor('return process')()」一起封死；万一有人删了那个 execArgv、
+ * 或将来 Node 改了行为，这里直接拒绝启动，而不是静默变成可逃逸的沙箱。
+ * 注意：vm 的 codeGeneration 选项只管「在 context 里编译」的代码，管不住宿主 realm 的
+ * Function 构造器 —— 所以进程级旗标才是主防线（见 scripts/sandbox-escape-test.js）。 */
+try {
+  // eslint-disable-next-line no-new-func
+  Function('return 1');
+  console.error('[lx-source] 致命：字符串代码生成未被禁用（缺少 --disallow-code-generation-from-strings），拒绝启动沙箱');
+  process.exit(1);
+} catch { /* 预期：抛 EvalError */ }
+
 let _dir = '';
 let _annieHs = null; // V4.6：安妮音源心跳参数（init 消息带入，挂 lxApi 供音源验证）
 const _runtimes = new Map(); // id -> {handler, info}

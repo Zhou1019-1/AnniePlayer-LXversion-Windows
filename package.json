@@ -60,7 +60,7 @@
     "smoke": "node scripts/smoke-test.js",
     "test:audio": "node scripts/audio-test.js",
     "test:soak": "node scripts/soak-test.js",
-    "test:sandbox": "node scripts/sandbox-e2e-test.js",
+    "test:sandbox": "node scripts/sandbox-e2e-test.js && node scripts/sandbox-escape-test.js",
     "test:lossless": "node scripts/lossless-test.js",
     "bench:library": "node scripts/library-bench.js",
     "gen:help": "node scripts/gen-readme-help.js",

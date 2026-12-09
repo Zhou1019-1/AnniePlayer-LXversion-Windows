@@ -680,3 +680,20 @@
   - 白盒表指纹 `--fp` → `25b4895618cdfc5d`
 
 
+
+---
+
+## 十九、音源沙箱逃逸面：真防线是「进程旗标」，不是 vm 的 codeGeneration（2026-12-09）✅已验证
+
+- **结论**：`vm.createContext(..., { codeGeneration: { strings:false, wasm:false } })` 只约束「在该 context 内编译」的代码；沙箱里任何一个**宿主 realm 的对象**（`console.log`、`setTimeout`、`TextEncoder`、`lx.on`、`lx.utils.crypto.buffer`）都能拿到宿主 `Function` 构造器，`fn.constructor('return process')()` 直接越狱。
+- 真正的封堵来自 `child_process.fork` 的 **`--disallow-code-generation-from-strings`**（`sources.js:47`）：它是**进程级** V8 旗标，连宿主 realm 的 Function 构造器一起禁掉。
+- 同一份用例两种跑法（这就是历史红叉的真相）：
+  - 带旗标：**8 阻断 / 0 逃逸**
+  - 不带旗标：**3 阻断 / 5 逃逸**（`console.log` / `globalThis` / `TextEncoder` / `lx.on` / `Buffer` 全中）
+- 历史红叉的根因是**测试脚本自身没带旗标**（不是产品漏洞），且 `scripts/sandbox-escape-test.js` **从来没进过 CI**——`npm run test:sandbox` 只跑 `sandbox-e2e-test.js`。
+- 本次改动：
+  1. `scripts/sandbox-escape-test.js` 重写：**不带旗标就带旗标重新拉起自己**（`process.execArgv` 判定），并先自检旗标是否真生效；用例扩到 12 条（补 `setTimeout.constructor`、`atob.constructor`、`typeof process`、`typeof require`）。
+  2. `sources-worker.js` 启动加 **fail-closed 守卫**：`Function('return 1')` 若没抛错，直接打印致命并 `exit(1)`——以后谁删了 execArgv 或 Node 改行为，沙箱会拒绝启动而不是静默变不安全。
+  3. `package.json`：`test:sandbox` 改为 `sandbox-e2e-test.js && sandbox-escape-test.js`，CI（ci.yml:57 / release.yml:77）从此真正闸住逃逸面。
+- 复现/验收：`npm run test:sandbox` → `12 阻断 / 0 逃逸`；不带旗标 fork worker → `exit 1` + 致命日志；带旗标 fork → 正常收到 `ready`。
+- 遗留边界（仍然成立，勿当已解决）：Node vm **官方声明不是安全边界**，进程旗标只堵「字符串生成代码」这一条链；原型链污染、资源耗尽（死循环/大内存）仍靠 `timeout` + 主进程 ping 熔断兜底，第三方音源仍须来源可信。
