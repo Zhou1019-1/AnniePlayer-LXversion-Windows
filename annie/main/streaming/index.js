@@ -36,7 +36,85 @@ async function search({ provider, keywords, page, limit }) {
 }
 
 async function songUrl(params) {
-  return lxsdk.songUrl(params);
+  const result = await lxsdk.songUrl(params);
+  return rewriteEncrypted(result);
+}
+
+/* 加密音频（目前是 QQ mflac / mgg）：插件把 ekey 放进 URL fragment 带回来（`…#ekey=…`），
+ * 或者文件自带页脚 key。两种都换成 127.0.0.1 的明文地址交给引擎——
+ * ffmpeg 只认 http(s)，且它自己不会解密。
+ *
+ * 这里**不认识任何具体格式**：后缀 → kind 由 `umcrypto.formatOf()` 查表，
+ * 解密由 wasm 里的 rust registry 分发；加新格式不动本文件。 */
+const umcrypto = require('./umcrypto');
+const umProxy = require('./umProxy');
+
+async function readTail(url) {
+  const fetchImpl = (() => { try { return require('electron').net.fetch; } catch { return globalThis.fetch; } })();
+  const resp = await fetchImpl(url, { headers: { Range: 'bytes=-1024', 'User-Agent': 'okhttp/5.5.1' } });
+  if (!resp.ok && resp.status !== 206) return null;
+  const buf = Buffer.from(await resp.arrayBuffer());
+  return buf.length ? buf : null;
+}
+
+async function rewriteEncrypted(result) {
+  if (!result || !result.url || result.playable === false) return result;
+  const media = umcrypto.parseMediaUrl(result.url);
+  const format = umcrypto.formatOf(media.url);
+  if (!format && !media.ekey) return result;
+
+  const label = (format && format.id) || 'qmc2';
+  try {
+    await umcrypto.load();
+  } catch (e) {
+    throw new Error(umcrypto.describeFailure('component', label));
+  }
+
+  let ekey = media.ekey;
+  let descriptor = null;
+  if (!ekey) {
+    let tail = null;
+    try {
+      tail = await readTail(media.url);
+    } catch (e) {
+      tail = null;
+    }
+    if (tail) {
+      try {
+        descriptor = await umcrypto.probeTail(tail);
+      } catch (e) {
+        throw new Error(umcrypto.describeFailure('decrypt', label, e.message));
+      }
+      if (descriptor) ekey = descriptor.ekey || '';
+    }
+  }
+  if (!ekey) throw new Error(umcrypto.describeFailure('no-key', label));
+
+  const entry = {
+    kind: (descriptor && descriptor.kind) || (format && Number(format.kind)) || 1,
+    formatId: (descriptor && descriptor.formatId) || label,
+    footerLen: (descriptor && descriptor.footerLen) || 0,
+    plainLen: (descriptor && descriptor.plainLen) || 0,
+    ekey,
+    url: media.url,
+    contentType: (format && format.contentType) || 'application/octet-stream',
+  };
+
+  let localUrl;
+  try {
+    localUrl = await umProxy.localUrlFor(entry);
+  } catch (e) {
+    console.error('[umcrypto] 起解密代理失败:', e.message);
+    throw new Error(umcrypto.describeFailure('decrypt', label, e.message));
+  }
+  console.log('[umcrypto] 加密音频改走本机解密代理:', media.url.slice(0, 80));
+  return {
+    ...result,
+    url: localUrl,
+    sourceUrl: media.url,
+    format: result.format || '',
+    encrypted: true,
+  };
 }
 
 async function enrichSavedSongs(songs) {
