@@ -64,7 +64,8 @@
     "test:lossless": "node scripts/lossless-test.js",
     "bench:library": "node scripts/library-bench.js",
     "gen:help": "node scripts/gen-readme-help.js",
-    "release": "node scripts/release.js"
+    "release": "node scripts/release.js",
+    "test:umproxy": "node scripts/umproxy-seek-test.js && node scripts/umproxy-multiblock-test.js"
   },
   "dependencies": {
     "electron-updater": "^6.8.9",
