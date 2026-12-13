@@ -810,9 +810,10 @@
 ## 二十一、NSIS 覆盖安装的一键关闭与进程边界（V5.2.1）
 
 - ✅ 安装器为 electron-builder 26.15.3 的 assisted NSIS（`oneClick=false`、`perMachine=false`、`allowToChangeInstallationDirectory=true`），项目 include 为 `build/installer.nsh`（`package.json:422-435`）。
-- ✅ `build/installer.nsh` 的 `customCheckAppRunning` 覆盖默认检查：正常运行与更新模式都会先提示，点「确定」后先对主程序调用 `CloseMainWindow()`，1.5 秒后清理主程序/引擎残留；之后每 500ms 复查，10 次仍占用才显示「重试/取消」。「取消」直接退出，不关闭应用。
-- ✅ 进程枚举使用 PowerShell CIM，必须同时匹配精确进程名 `AnniePlayerSVLX.exe`/`AnnieEngine.exe` 和规范化后的 `$INSTDIR` 目录边界；路径经 `ANNIE_SETUP_INSTALL_DIR` 环境变量传入，避免把安装路径直接拼进 PowerShell 代码。目录外同名进程不在处理范围内。
+- ✅ `build/installer.nsh` 的 `customCheckAppRunning` 覆盖默认检查：正常运行与更新模式都会先提示，点「确定」后先对主程序调用 `CloseMainWindow()`，1.5 秒后强制结束**当前安装目录下的全部进程**；之后每 500ms 复查，10 次仍占用才显示「重试/取消」。「取消」直接退出，不关闭应用。
+- ✅ **必须按安装目录整体清理，不能只杀两个名字**：应用运行时安装目录内还有 `resources/smtc/smtc-host.exe`、`resources/wrapper-lite/wrapper-lite-qemu.exe`、`resources/wrapper-lite/qemu/bin/qemu-system-x86_64.exe`。V5.2.1 首版只杀 `AnniePlayerSVLX.exe`/`AnnieEngine.exe`，实测覆盖安装必现在旧卸载阶段报 `Failed to uninstall old application files. Please try running the installer again.: 2`（electron-builder `installUtil.nsh:128-133` 的 `uninstallFailed`，旧卸载器退出码非 0），即用户所报「提示未关闭、装不下去」的真实根因。
+- ✅ 进程枚举使用 PowerShell CIM，按 `$INSTDIR` 目录边界匹配且排除自身与父进程（`$PID` 及其 ParentProcessId），路径经 `ANNIE_SETUP_INSTALL_DIR` 环境变量传入，避免把安装路径直接拼进 PowerShell 代码。目录外同名进程不受影响（已实测）。全部退出后额外 `Sleep 1200` 留出句柄释放时间。
 - ✅ 自定义 hook 会让 electron-builder 跳过默认 `getProcessInfo.nsh` 与 `Var pid` 注入（`node_modules/app-builder-lib/templates/nsis/include/allowOnlyOneInstallerInstance.nsh:5-8`）。因此项目 include 自己引入两者，才能保留无 PowerShell 时的 `_CHECK_APP_RUNNING` 回退。
-- ✅ NSIS 把未引用 label 的 warning 6012 当 error；入口顺序执行处不要声明无人跳转的 label。最终 `npm run dist:setup` 通过，引擎为 72,605,298 字节自包含 PE 单文件，安装器与 blockmap 均生成。
-- 🔍 正式 V5.2.0 → V5.2.1 覆盖升级仍待完成。一次从本机定制版 `5.1.0-umcrypto.1` 的测试中，目标主程序/引擎已关闭、目录外同名进程保持运行，但旧卸载器随后返回 2，触发 electron-builder `uninstallFailed`；这是关闭成功后的独立旧卸载失败，不能算整链通过。
+- ✅ NSIS 把未引用 label 的 warning 6012 当 error；入口顺序执行处不要声明无人跳转的 label。引擎为 72,605,298 字节自包含 PE 单文件，安装器与 blockmap 均生成。
+- ✅ 覆盖升级实测（2026-12-13）：先安装正式 `setup-5.2.0.exe` 基线，启动应用（安装目录 9 个进程）后静默运行 `setup-5.2.1.exe /S /D=<instDir>` → 安装器退出码 0、安装目录进程归 0、版本 5.2.1.0、引擎 72,605,298 字节；随后启动 5.2.1，主程序/引擎/SMTC/wrapper/qemu 均正常拉起，`library.json` 可读。
 - ✅ 签名事实纠正：本机 V5.2.0 与 V5.2.1 setup 经 `Get-AuthenticodeSignature` 均为 `NotSigned`。electron-builder 输出 `signing with signtool.exe` 不能作为嵌入 Authenticode 签名的验证证据；AGENTS 中“本地包已签名”的表述与实测不符，本轮不擅自改签名基础设施。
