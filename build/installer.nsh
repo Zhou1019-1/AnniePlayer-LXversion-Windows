@@ -22,7 +22,8 @@ Var pid
 ; 否则旧版卸载器重命名文件时会因占用失败（Failed to uninstall old application files: 2）。
 !macro customCheckAppRunning
   !insertmacro IS_POWERSHELL_AVAILABLE
-  ${if} $IsPowerShellAvailable != 0
+  ; IsPowerShellAvailable: 0 = 可用（走本项目的精细关闭逻辑），1 = 不可用（回退 electron-builder 默认逻辑）
+  ${if} $IsPowerShellAvailable == 0
     !insertmacro _CHECK_APP_RUNNING
   ${else}
     System::Call 'Kernel32::SetEnvironmentVariable(t "ANNIE_SETUP_INSTALL_DIR", t "$INSTDIR")'

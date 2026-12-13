@@ -816,4 +816,5 @@
 - ✅ 自定义 hook 会让 electron-builder 跳过默认 `getProcessInfo.nsh` 与 `Var pid` 注入（`node_modules/app-builder-lib/templates/nsis/include/allowOnlyOneInstallerInstance.nsh:5-8`）。因此项目 include 自己引入两者，才能保留无 PowerShell 时的 `_CHECK_APP_RUNNING` 回退。
 - ✅ NSIS 把未引用 label 的 warning 6012 当 error；入口顺序执行处不要声明无人跳转的 label。引擎为 72,605,298 字节自包含 PE 单文件，安装器与 blockmap 均生成。
 - ✅ 覆盖升级实测（2026-12-13）：先安装正式 `setup-5.2.0.exe` 基线，启动应用（安装目录 9 个进程）后静默运行 `setup-5.2.1.exe /S /D=<instDir>` → 安装器退出码 0、安装目录进程归 0、版本 5.2.1.0、引擎 72,605,298 字节；随后启动 5.2.1，主程序/引擎/SMTC/wrapper/qemu 均正常拉起，`library.json` 可读。
+- ✅ **`$IsPowerShellAvailable` 语义是「0 = 可用，1 = 不可用」**（`allowOnlyOneInstallerInstance.nsh:45-62` 注释与赋值均如此）。V5.2.1 首版把判断写成 `!= 0`，导致自定义关闭逻辑实际只在「无 PowerShell」时执行、正常机器上走回退分支；已改为 `== 0` 并重建验证。
 - ✅ 签名事实纠正：本机 V5.2.0 与 V5.2.1 setup 经 `Get-AuthenticodeSignature` 均为 `NotSigned`。electron-builder 输出 `signing with signtool.exe` 不能作为嵌入 Authenticode 签名的验证证据；AGENTS 中“本地包已签名”的表述与实测不符，本轮不擅自改签名基础设施。
