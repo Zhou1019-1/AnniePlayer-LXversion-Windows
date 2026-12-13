@@ -796,3 +796,13 @@
   - 签名对但内容被改 → `{"ok":false,"reason":"签名不匹配（二进制被替换过）"}`；
   - `ANNIE_UNSEAL_BIN` 指向被改的二进制 → 宿主打印「跳过未通过签名校验的解密器…」并回退到已签名那份。
 - 产物：`annie-unseal.exe` 633,344 B（sha `2dd6cd8c…`）+ `.sig`；`libannie_unseal.so` 708,688 B + `.sig`。
+---
+
+## 二十、QQ 加密音频：umcrypto + 本机解密代理（PR #31，2026-12-12）✅已验证
+
+- **合并与版本**：PR #31 已合并（merge commit `95c2e01`），随 V5.2.0 发布。支持 QQ `mflac/mgg` 播放与下载；密文只在内存处理，不写入磁盘。
+- **解密层**：`native/umcrypto/` 为 Rust QMC 实现与 wasm 构建源码；产物 `annie/main/streaming/native/umcrypto.wasm`。`umcrypto.js` 负责 wasm 桥接、`FORMATS` 格式映射、URL 的 `#ekey` 拆分与错误分类。
+- **代理层**：`annie/main/streaming/umProxy.js` 在 `127.0.0.1` 提供明文地址，采用 1 MB 块缓存；同一 CDN 块只请求一次，客户端 Range/seek 由本地块作答，跳播会抢占在飞块。先等首字节再发响应头，上游失败快速回 502 + `Retry-After`，避免先发 206 后静默 EOF。
+- **播放与下载接线**：`streaming/index.js` 在加密地址命中时改走代理，下载复用同一路径，尾页读取一次以确定 `plainLen`；`lxsdk.js` 在有解密器时按明文容器判档并归一 `format`，不再把 `mflac/mgg/qmc*` 一律判为格式不符；`streamCache.js` 按明文魔数确定落盘扩展名。
+- **引擎与渲染**：`Decode.cs` 仅对网络流加 `-probesize 524288` / `-analyzeduration 500000`，本地文件不走该分支；渲染层对加密流禁用 crossfade，避免 seek 时额外 ffprobe 与代理流导致超时。
+- **测试与打包**：`node scripts/umcrypto-test.js`、`npm run test:umproxy`、音频断言 27/27 通过；真机 mflac 播放与 seek 实测通过。**打安装包前必须确认 `engine/tools/ffmpeg.exe` 与 `ffprobe.exe` 已就位**——曾在独立 worktree 先打包后补工具，导致首包运行时提示缺少 ffmpeg/ffprobe；补齐后重打并检查 `win-unpacked/resources/engine/tools/` 才放行。
