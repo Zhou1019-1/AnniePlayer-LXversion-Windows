@@ -697,3 +697,102 @@
   3. `package.json`：`test:sandbox` 改为 `sandbox-e2e-test.js && sandbox-escape-test.js`，CI（ci.yml:57 / release.yml:77）从此真正闸住逃逸面。
 - 复现/验收：`npm run test:sandbox` → `12 阻断 / 0 逃逸`；不带旗标 fork worker → `exit 1` + 致命日志；带旗标 fork → 正常收到 `ready`。
 - 遗留边界（仍然成立，勿当已解决）：Node vm **官方声明不是安全边界**，进程旗标只堵「字符串生成代码」这一条链；原型链污染、资源耗尽（死循环/大内存）仍靠 `timeout` + 主进程 ping 熔断兜底，第三方音源仍须来源可信。
+
+### 9. 解密器自带诊断：`--self-test` / `--diag` / 退出码 5（2026-12-13）
+- 解密器新增三个排查入口（详见私有 README §11）：
+  - `--fp` 表指纹、`--self-test` 内置 7 项自检、`--diag --file <插件>` 输出一行 JSON（`fp/code/stage/scheme/tag/ver/ct/tail/plain/ms`）；
+  - `stage` 能定位到具体阶段：`guard:preflight` / `container:locate|parse|key_id` / `guard:pre|post` / `decrypt:open` / `ok`。
+- **退出码新增 5（环境保护触发）/ 6（缺少宿主密钥，预留）/ 7（自检失败）**，与 2（认证失败）严格分开——
+  加固之后最常见的现场事故是环境校验误杀（换机/系统更新/杀软注入），混进 2 会让人往「密钥不对」方向查。
+  `annie/main/streaming/unseal.js` 已把这三种码翻成可读文案。
+- **KAT（已知答案）从 seal 侧白盒表生成**（`wb/gen-kat.js` → `unseal-core/src/wb_kat.rs`），运行期现算比对：
+  「编进二进制的表」与「seal.js 用的表」不同源时 `--self-test` 立刻红。换表（`--new-seed`）必须重跑，构建脚本第 0 步已自动做。
+- **调试构建与打包隔离**：`build-hardened.ps1 -Dev` 只落 `解密器\_dev\`，不进 `native/bin`、不进安装包；
+  反调试靠编译期 `--cfg annie_dev` 关掉，**生产二进制里没有任何运行时开关**。
+  每次构建都把产物 + `.pdb` + `manifest.json`（seed/fp/sha256）归档到 `解密器\_symbols\<时间>-<fp>\`，现场崩溃可还原栈。
+- ✅已验证：release 610,304 B（`--self-test` 7/7、`--diag` 正常 code=0 / 篡改 code=2 stage=decrypt:open、解封 21,963 B sha `cf3df43d…`）；
+  dev 458,240 B（同样 7/7、解封结果一致）；`check-sealed.js` / `verify.js` / 桌面 worker E2E（kw 179ms 出链）全绿；`native/bin` 未被 dev 构建改动。
+
+### 10. P0 加固一轮：字节码运行期 + 防 dump + 多形化构建（2026-12-13）
+- **Android 取消明文进 JS 全局**：`installScriptInfo(..., includeRawScript = !sealed)` —— 以前加密插件的
+  `lx.currentScriptInfo.rawScript` 就是整份明文，dump 一次 JS 堆等于拿到源码。第三方源保持旧行为。
+  会话里只跑 `compile()` 出来的 QuickJS 字节码（`bytecodeCache`），明文字符串在 `sessionFor` 返回后即无引用。
+- **防 dump（Rust 核心，两端共用）**：`guard::harden_process()` 在每次解密前跑一次 ——
+  Windows `SetErrorMode(SEM_FAILCRITICALERRORS|SEM_NOGPFAULTERRORBOX)` 关 WER 转储；
+  Android/Linux `prctl(PR_SET_DUMPABLE, 0)` 关 core dump 与 `/proc/pid/mem` 调试读取。
+  写输出期间 `VirtualLock`/`mlock` 锁页 + 写完 `zeroize`（挡崩溃 .dmp / swap / 事后取证）。
+- **多形化构建默认开**：`build-hardened.ps1` 未传 `-Seed` 时**每次随机**（本次 release 用 `0x35b3ef71`），
+  seed 写进 `_symbols\<时间>-<fp>\manifest.json`；可复现构建显式传 `-Seed`。
+- **设备端也能自检**：`unseal-test` 补齐 `--self-test` / `--diag`（与桌面 CLI 同语义）。
+- ✅已验证：
+  - Windows release 611,840 B（sha `638de728…`），`--self-test` 7/7、`--diag` code=0 stage=ok、
+    解封 21,963 B sha `cf3df43d…`；`check-sealed` / `verify.js` / 评审四用例全绿。
+  - Android `.so` 699,064 B（sha `d198c446…`），设备端 `unseal-test --self-test` 7/7（KAT `9a8fbe88…`
+    与桌面一致）、`--diag` code=0 / 篡改 code=3；APK 30.99 MB 安装启动无崩溃，包内 .so 含新代码标记。
+  - 两版二进制内均无种子/路径/明文常量（沿用既有扫描口径）。
+
+### 11. 水印封装：泄露可反查到领取人（2026-12-13）✅已验证
+- `seal.js --recipient <名字>`：把 `salt` 从随机改成 **`HMAC(SEED, "recipient|" + 领取人 + "|" + 明文 sha256)[0..16]`**。
+  容器格式 / `tag` / `ver` / 正文一字不改 → **任何解封器照常能解、插件行为零影响**（实测三份文件解出同一 sha256）。
+- `tools/wm-ledger.json` 记录 `{recipient, pluginSha256, salt, tag, ver, fp, file, sealedAt}`；不含明文与密钥。
+- `tools/trace-watermark.js <泄露的.ecy.js>`：解析容器取 salt，对台账逐条重算比对 → 命中即领取人。
+  **不需要明文、不需要密钥**；未登记的（随机 salt 公开发布件）会明确报「未命中台账」。
+- 实测：`alice` / `bob` 两份 salt 不同（`512288b2…` / `acfeb6ad…`），反查各自命中；公开件 exit=1 未命中。
+- 命令行坑（已修）：`--recipient` 的取值曾被当成位置参数（`argv.filter(a => !a.startsWith('--'))`），
+  导致它被误当 `seedHex` 而报「SEED 必须是 32 字节 hex」——现在按索引排除。
+
+### 12. 自身完整性（反补丁）：`.text` 摘要 + 摘要槽（2026-12-13）✅已验证
+- 机制：`unseal-core/src/integ.rs` 里放 32 字节「期望摘要」槽（占位标记 `ANNIE-INTEG-SLOT-PLACEHOLDER-000`）；
+  构建后 `tools/patch-integrity.js` 把 **`.text` 段的 SHA-256** 写进槽；运行期读自身 PE 重算比对，
+  **预检 + 交明文前各一次**（patch 一处不生效）。不一致 → 退出码 `8`、`stage=integrity:pre|post`、`--self-test` 第 8 行红。
+- 实测：正常件 `--diag` code=0；翻转槽首字节 → code=8；翻转 `.text` 中间一字节 → code=8。
+- 三个坑（都踩过）：
+  1. **不可变 `static` 会被 LLVM 常量折叠**成初始值 → 必须 `core::ptr::read_volatile(&ANNIE_INTEG_SLOT)`，
+     否则运行期读到的是"占位值"，永远 integrity 失败（表现：槽显示 aaaaaaaa，实算却一致）。
+  2. **PE 段名最长 8 字符**（`.annieint` 被截成 `.anniein`）；且混淆链路换进来的 COFF 对象可能把同一静态落到别的段
+     → 改用「在整个文件里检索占位标记，命中几处就全改几处」，并用**不重复**的 32 字节标记避免 8 字节周期造成的重叠命中。
+  3. **`diff |= a[i]^b[i]` 这种手写累加比较在 FLA+BCF+SUB 混淆后会被改坏**（槽与实算相同却返回 false）
+     → 换成数组 `==`（两值都是本地数组，没有时序面）。
+- 构建链两个坑（本轮修）：
+  4. `-C linker=<linkproxy>` 写进 RUSTFLAGS 会让**依赖**跟着重编，偶发崩在 `typenum`（E0405/E0786）；
+     且先后两次 RUSTFLAGS 不一致会触发全量重建。→ 改成 `CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER`（不进指纹），
+     并让 step1/step3 的 RUSTFLAGS 完全一致；step3 用 touch `src/main.rs` 强制重链。
+  5. `cargo clean` 后残留的坏 metadata 也会复现同一报错，清干净即可。
+- 设备侧：Android .so 700,008 B，`unseal-test --self-test` 8/8（integrity 在该平台按设计返回 true，ELF 版待做）。
+
+### 12.1 Android 侧 ELF 完整性补齐（2026-12-13）✅已验证
+- 机制与 Windows 相同（`.text` SHA-256 ↔ 摘要槽），差异只有两处：
+  1. 取自身路径用 `dladdr(&ANNIE_INTEG_SLOT)` —— Android 进程的 `current_exe()` 是 zygote/app_process，**不是**我们的 .so；
+  2. 段表改成读 ELF64（`e_shoff/e_shentsize/e_shnum/e_shstrndx` → 名字表里找 `.text`，找不到退到 SHF_EXECINSTR 段）。
+- `tools/patch-integrity.js` 同时支持 PE 与 ELF64；`android/build-android.ps1` 在拷进 `jniLibs` 之前对 **.so 和 unseal-test 都打补丁**。
+- 设备实测（PLQ110 / arm64 / Android 16）：
+  - 正常件：`--self-test` 8/8（`槽 1469c3f5… 实算 1469c3f5…`）、`--diag` code=0、解封 21,963 B sha `cf3df43d…`；
+  - 翻转槽首字节（不动代码）：`--diag` → `code=8 stage=integrity:pre`，self-test 显示 `槽 1569c3f5… vs 实算 1469c3f5…`；
+  - 注意：直接翻 `.text` 里的指令会先崩（SIGSEGV），不能当负例——负例要改槽。
+- 产物：`libannie_unseal.so` 708,688 B / `unseal-test` 712,992 B；APK 30.99 MB 安装启动无崩溃。
+- Windows 侧同步重编：632,832 B（sha `cef138bf…`），8/8、`--diag` code=0、篡改槽 code=8、四用例回归全绿。
+
+### 13. 插件载荷多形化：每版换一份 VM 载荷（2026-12-13）✅已验证
+- 背景：容器加密只挡"随手拷走"，真正的资产是插件本体（NXV 字节码 VM）。若每版载荷固定，
+  一份泄露的明文等于长期有效。
+- 做法：`gen-vm.js` 新增 `--salt`（载荷 key = `md5(TAG|ver|SALT)`），`tools\release-build.ps1` 一条命令串起来：
+  工作副本 → 生成新 salt 载荷 → 灌入 → `seal.js`（可 `--recipient` 水印）→ `verify.js` 自检。
+- **坑**：`patch-vm.js` 只能处理"还没 VM 化"的原始明文（它要找顶部常量块）；现役插件早就是 VM 版，
+  再灌会报「找不到顶部常量块」。为此加了 `tools\jsvm\reblob.js`：只替换 `var BLOB` / `var SALT` 两个字面量。
+- 实测（v7.2）：salt `q7x-…` → `b26c60b1…`；blob 1808B→1808B 但内容全变；
+  **去掉这两个字面量后两版源码逐字节相同**（说明多形化只动载荷，逻辑零风险）；
+  poly 版插件在等价宿主里 kw/tx 都出真直链；`verify.js` 全部通过；产物 `out\v7.2-poly-ecy.js` 29,578 B。
+- 用法见私有 README §2 第 0 步。
+
+### 14. 解密器验签：挡住「把二进制换成吐明文的假程序」（2026-12-13）✅已验证
+- 覆盖面：`.text` 自校验只能防「我们的二进制被改」，防不了**整体替换**（换上别人的程序，自校验自然通过）。
+  新增 Ed25519 分离签名：`tools/sign-binary.js` 产出 `<bin>.sig`，宿主 `unseal.js::verifyBinary()` 在 spawn 前验。
+- 私钥只在私有目录 `解密器/signing/ed25519.key.pem`（不入库）；公钥硬编码为 `UNSEAL_PUBKEY_HEX`。
+- 两个构建脚本已内置签名：Windows 拷进 `native/bin` 后签名；Android 给 `.so` 也出 `.sig`（暂只归档）。
+- 宿主策略：候选路径**验签通过才用**；不通过打一行 warn、跳过并继续试下一个；全失败 → 「缺少解密组件」。
+- 实测：
+  - 正常件 `resolveBinary()` 命中且 `available=true`；`e2e-review-cases` A/B/C/D 全绿（加密插件 354ms 出真直链）；
+  - 未签名副本 → `{"ok":false,"reason":"缺少签名文件 …"}`；
+  - 签名对但内容被改 → `{"ok":false,"reason":"签名不匹配（二进制被替换过）"}`；
+  - `ANNIE_UNSEAL_BIN` 指向被改的二进制 → 宿主打印「跳过未通过签名校验的解密器…」并回退到已签名那份。
+- 产物：`annie-unseal.exe` 633,344 B（sha `2dd6cd8c…`）+ `.sig`；`libannie_unseal.so` 708,688 B + `.sig`。
