@@ -2886,6 +2886,8 @@ function amModeSvg(id) {
   /* V4.4.7（PR#6）：只记住最后一次引擎实测格式。引擎的 format 事件是「格式变化才发」，
      同格式切歌不会补发；在线的「音源·音质」是临时文案，不能进入此缓存污染本地徽标。 */
   var _fmtClearT = 0, _lastFmt = '';
+  /* V5.2：供 playAt 切歌时取回上一次引擎实测格式（引擎 format 事件是边沿触发，同格式不补发） */
+  AM.lastFmt = function () { return _lastFmt; };
   function refreshBadge() {
     clearTimeout(_fmtClearT);
     if (!R.npBadge) return;

@@ -268,14 +268,28 @@
     var keys = list.map(function (t) {
       var m = trackMeta(t);
       var key = field === 'artist' ? (m.artist || '') : (m.title || '');
-      return { t: t, letter: azLetterOf(key), key: key, title: m.title || '' };
+      // V5.2：按演唱者排序时，同一演唱者内再按专辑聚合（同张专辑的曲目排在一起）；
+      // 之前第二键只有标题，同歌手的几张专辑会互相穿插。
+      var tn = parseInt(String(m.track || '').replace(/[^0-9]/g, ''), 10);
+      return {
+        t: t, letter: azLetterOf(key), key: key, title: m.title || '',
+        album: (m.album || ''), trackNo: isFinite(tn) ? tn : 0
+      };
     });
     keys.sort(function (a, b) {
       // '#'（数字/符号/生僻字）排最后，其余按字母；同字母内按拼音/字母序
       var la = a.letter === '#' ? '\uffff' : a.letter, lb = b.letter === '#' ? '\uffff' : b.letter;
       if (la !== lb) return la < lb ? -1 : 1;
       var c = col.compare(a.key, b.key);
-      return c !== 0 ? c : col.compare(a.title, b.title);
+      if (c !== 0) return c;
+      if (field === 'artist') {
+        // 同演唱者 → 同专辑聚合（专辑名 A–Z，未知专辑靠后），专辑内按曲目号再按标题
+        var ca = a.album ? a.album : '\uffff', cb = b.album ? b.album : '\uffff';
+        var d = col.compare(ca, cb);
+        if (d !== 0) return d;
+        if (a.trackNo && b.trackNo && a.trackNo !== b.trackNo) return a.trackNo - b.trackNo;
+      }
+      return col.compare(a.title, b.title);
     });
     var firstIdx = {};
     var out = keys.map(function (k, i) { if (firstIdx[k.letter] === undefined) firstIdx[k.letter] = i; return k.t; });
@@ -287,6 +301,10 @@
    * az = 首字母（配 A–Z 索引栏）；其余为平铺排序，索引栏自动隐藏。 */
   function songSortMode() {
     return (window.annieSettings && annieSettings.ui.amSongSort) || 'az';
+  }
+  /* V5.2：艺术家视图排序（名称 A-Z / 歌曲数） */
+  function artistSortMode() {
+    return (window.annieSettings && annieSettings.ui.amArtistSort) || 'az';
   }
   /* V4.3.22：喜爱歌曲/专辑视图排序（各自持久化，选项见 am-dom 头部下拉） */
   function favSortMode() {
@@ -366,6 +384,11 @@
         var nm = String(p).split(/[\\/]/).pop();
         return { path: p, name: nm, dir: String(p).slice(0, p.length - nm.length).replace(/[\\/]+$/, '') };
       }).filter(Boolean);
+    } else if (S.view === 'artists' && S.artistKey) {
+      list = list.filter(function (t) {
+        var m = trackMeta(t);
+        return (m.artist || m.albumArtist || '未知艺术家') === S.artistKey;
+      });
     } else if (S.view === 'albums' && S.albumKey) {
       list = list.filter(function (t) { return (trackMeta(t).album || '未知专辑') === S.albumKey; });
       list = sortAlbumDetailTracks(list); // V4.4.3：详情页独立排序（默认按发布碟号/曲目号）
@@ -391,6 +414,7 @@
       });
     }
     if (isSongs) list = sortSongs(list); // V4.3.15：歌曲视图（含搜索结果）按所选方式排序
+    else if (S.view === 'artists' && S.artistKey) list = sortArtistDetailTracks(list); // V5.2：艺术家详情（默认按专辑顺序）
     else if (S.view === 'favorites') list = sortSongs(list, favSortMode()); // V4.3.22：喜爱歌曲同样可多方式排序
     else if (S.view.indexOf('pl:') === 0 && plSortMode() === 'azArtist') list = sortByInitial(list, 'artist'); // V4.4.6：播放列表按演唱者首字母
     return list;
@@ -581,6 +605,32 @@
   AM.songSortMode = songSortMode;
   AM.favSortMode = favSortMode;
   AM.albumSortMode = albumSortMode;
+  AM.artistSortMode = artistSortMode;
+  /* V5.2：艺术家详情页曲目排序（默认按专辑顺序：专辑 → 碟号 → 曲目号 → 标题） */
+  function artistDetailSortMode() {
+    return (window.annieSettings && annieSettings.ui.amArtistDetailSort) || 'album';
+  }
+  function sortArtistDetailTracks(list, mode) {
+    mode = mode || artistDetailSortMode();
+    if (mode === 'album') {
+      var col = azCollator(), arr = list.slice();
+      var num = function (x) { var n = parseInt(String(x || '').split('/')[0], 10); return isFinite(n) && n > 0 ? n : 0; };
+      arr.sort(function (a, b) {
+        var ma = trackMeta(a), mb = trackMeta(b);
+        var d = col.compare(ma.album || '\uffff', mb.album || '\uffff');
+        if (d !== 0) return d;
+        var ad = num(ma.disc) || 1, bd = num(mb.disc) || 1;
+        if (ad !== bd) return ad - bd;
+        var at = num(ma.track), bt = num(mb.track);
+        if (at !== bt) return (at || 1e6) - (bt || 1e6);
+        return col.compare(ma.title || '', mb.title || '');
+      });
+      return arr;
+    }
+    return sortAlbumDetailTracks(list, mode);
+  }
+  AM.artistDetailSortMode = artistDetailSortMode;
+  AM.sortArtistDetailTracks = sortArtistDetailTracks;
   AM.plSortMode = plSortMode;   // V4.4.6
   AM.splSortMode = splSortMode; // V4.4.6
   /* V4.4.3：专辑详情页排序（独立持久化 ui.amAlbumDetailSort，与专辑列表页 amAlbumSort 分开）。
