@@ -478,11 +478,29 @@ function amModeSvg(id) {
       var item = q.splice(from, 1)[0];
       q.splice(to, 0, item);
       remapQueueIndex();
+      /* V5.2.1：拖拽重排后保住滚动位置（重建面板会把列表滚回顶部）——
+         按「移出 from 再插入 to」换算视口首行的新行号 */
+      try {
+        qKeepCapture(box, null, 0);
+        var rec = qKeepMap.get(box);
+        if (rec) {
+          var i0 = rec.idx;
+          if (i0 === from) i0 = to;
+          else {
+            i0 -= (from < i0) ? 1 : 0;
+            if (i0 >= to) i0 += 1;
+          }
+          rec.idx = i0; rec.at = null; rec.n = 0;
+        }
+      } catch (e1) { }
       renderQueuePanel(box);
     }
     function removeQueueRow(idx) {
       var q = state.queue;
       if (idx < 0 || idx >= q.length) return;
+      /* V5.2.1：移除后保持当前位置（原来重建面板直接跳回顶部）：
+         记下视口首行；被移除的行在它上方（或就是它）→ 行号 -1，偏移不变 */
+      try { qKeepCapture(box, idx, -1); } catch (e1) { }
       q.splice(idx, 1);
       if (idx === state.index) {
         // 移除正在播放的行：直接切到顺位下一首
@@ -2886,6 +2904,8 @@ function amModeSvg(id) {
   /* V4.4.7（PR#6）：只记住最后一次引擎实测格式。引擎的 format 事件是「格式变化才发」，
      同格式切歌不会补发；在线的「音源·音质」是临时文案，不能进入此缓存污染本地徽标。 */
   var _fmtClearT = 0, _lastFmt = '';
+  /* V5.2：供 playAt 切歌时取回上一次引擎实测格式（引擎 format 事件是边沿触发，同格式不补发） */
+  AM.lastFmt = function () { return _lastFmt; };
   function refreshBadge() {
     clearTimeout(_fmtClearT);
     if (!R.npBadge) return;

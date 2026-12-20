@@ -375,6 +375,12 @@ function createWindow() {
   /* V4.3：关闭按钮三选一——每次询问 / 最小化到托盘 / 直接退出。
    * 拦截 'close'：未记忆选择时弹原生对话框（带「以后都这样执行」勾选），
    * 记忆后按 store.ui.closeBehavior 直接执行；更新安装/托盘菜单退出等强退路径直接放行。 */
+  /* V5.2：鼠标侧键（XButton1 后退 / XButton2 前进）在 Windows 上以 app-command 到达，转给渲染层做层级/历史导航 */
+  mainWindow.on('app-command', (e, cmd) => {
+    if (cmd !== 'browser-backward' && cmd !== 'browser-forward') return;
+    if (e && e.preventDefault) e.preventDefault();
+    try { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('annie:nav', cmd === 'browser-backward' ? 'back' : 'forward'); } catch { }
+  });
   mainWindow.on('close', (e) => {
     if (global.__svlxQuitting || pendingInstall) return;
     const st0 = loadStore();
@@ -1312,7 +1318,8 @@ function registerIpc() {
     const store = loadStore();
     const cache = store.metaCache;
     // V4.3.16：旧缓存里的 .wav 条目可能是乱码（wv 标记 <2 均为旧逻辑产物），强制重解析
-    const missing = paths.filter(p => (!cache[p] || (p.toLowerCase().endsWith('.wav') && cache[p].wv !== 2)) && !p.includes('#cue') && !p.includes('#iso')); // Pro：CUE/ISO 虚拟分轨不触碰文件系统
+    // V5.2.1：老缓存没有 track 字段（曲目号从未落盘）→ 视为未命中，重读标签补上 track/disc
+    const missing = paths.filter(p => (!cache[p] || cache[p].track === undefined || (p.toLowerCase().endsWith('.wav') && cache[p].wv !== 2)) && !p.includes('#cue') && !p.includes('#iso')); // Pro：CUE/ISO 虚拟分轨不触碰文件系统
     if (missing.length) {
       let fresh = await metaViaWorker(missing);
       if (!fresh) fresh = await library.readMetaBatch(missing);
@@ -1998,7 +2005,7 @@ function registerIpc() {
     const store = loadStore();
     const c = store.metaCache[p];
     // V4.3.16：.wav 旧缓存可能是乱码——wv 标记 <2 视为未命中，重走 readMeta（含 INFO 直读+仲裁）
-    if (c && mtimeMs && c.mtimeMs === mtimeMs && (!p.toLowerCase().endsWith('.wav') || c.wv === 2)) {
+    if (c && mtimeMs && c.mtimeMs === mtimeMs && c.track !== undefined && (!p.toLowerCase().endsWith('.wav') || c.wv === 2)) { // V5.2.1：无 track 的老缓存重读
       let cover = library.getCachedCover(p, mtimeMs);
       if (cover === undefined) { // V4.3.18：内存 LRU 未命中 → 磁盘缓存，仍免 readMeta
         cover = library.getDiskCover(p, mtimeMs);
@@ -2010,7 +2017,8 @@ function registerIpc() {
           genre: c.genre || '', year: c.year || 0, duration: c.duration || 0,
           codec: c.codec || '', sampleRate: c.sampleRate || 0, bitsPerSample: c.bitsPerSample || 0,
           bitrate: c.bitrate || 0, channels: c.channels || 0,
-          fileSize: c.fileSize || 0, mtimeMs, cover
+          fileSize: c.fileSize || 0, mtimeMs, cover,
+          track: c.track || '', disc: c.disc || '', albumArtist: c.albumArtist || ''
         };
       }
     }
@@ -2023,6 +2031,7 @@ function registerIpc() {
         ...(store.metaCache[p] || {}), // 保留 loudness / fakeScan 等外部写入的字段
         title: meta.title, artist: meta.artist, album: meta.album,
         genre: meta.genre || '', year: meta.year || 0, duration: meta.duration || 0,
+        track: meta.track || '', disc: meta.disc || '', albumArtist: meta.albumArtist || '', // V5.2.1：曲目号/碟号/专辑艺术家落盘（原来漏了，导致曲目号永远缺失）
         codec: meta.codec || '', sampleRate: meta.sampleRate || 0, bitsPerSample: meta.bitsPerSample || 0,
         bitrate: meta.bitrate || 0, channels: meta.channels || 0,
         fileSize: meta.fileSize || 0, mtimeMs: mt,
@@ -2043,14 +2052,14 @@ function registerIpc() {
     for (const p of paths) {
       if (p.includes('#cue') || p.includes('#iso')) {
         const c = store.metaCache[p] || {};
-        out[p] = { ok: true, title: c.title || '', artist: c.artist || '', album: c.album || '', duration: c.duration || 0, cue: true };
+        out[p] = { ok: true, title: c.title || '', artist: c.artist || '', album: c.album || '', duration: c.duration || 0, cue: true, track: c.track || '', disc: c.disc || '' };
         continue;
       }
       let mtimeMs = 0;
       try { mtimeMs = fs.statSync(p).mtimeMs; } catch { }
       const c = store.metaCache[p];
       // V4.3.16：.wav 旧缓存可能是乱码——wv 标记 <2 视为未命中
-      if (c && mtimeMs && c.mtimeMs === mtimeMs && (!p.toLowerCase().endsWith('.wav') || c.wv === 2)) {
+      if (c && mtimeMs && c.mtimeMs === mtimeMs && c.track !== undefined && (!p.toLowerCase().endsWith('.wav') || c.wv === 2)) { // V5.2.1：无 track 的老缓存重读
         let cover = library.getCachedCover(p, mtimeMs);
         if (cover === undefined) { // V4.3.18：内存 LRU 未命中 → 磁盘缓存
           cover = library.getDiskCover(p, mtimeMs);
@@ -2062,7 +2071,8 @@ function registerIpc() {
             genre: c.genre || '', year: c.year || 0, duration: c.duration || 0,
             codec: c.codec || '', sampleRate: c.sampleRate || 0, bitsPerSample: c.bitsPerSample || 0,
             bitrate: c.bitrate || 0, channels: c.channels || 0,
-            fileSize: c.fileSize || 0, mtimeMs, cover
+            fileSize: c.fileSize || 0, mtimeMs, cover,
+            track: c.track || '', disc: c.disc || '', albumArtist: c.albumArtist || ''
           };
           continue;
         }
@@ -2080,6 +2090,7 @@ function registerIpc() {
             ...(store.metaCache[p] || {}),
             title: meta.title, artist: meta.artist, album: meta.album,
             genre: meta.genre || '', year: meta.year || 0, duration: meta.duration || 0,
+            track: meta.track || '', disc: meta.disc || '', albumArtist: meta.albumArtist || '', // V5.2.1：曲目号/碟号/专辑艺术家落盘
             codec: meta.codec || '', sampleRate: meta.sampleRate || 0, bitsPerSample: meta.bitsPerSample || 0,
             bitrate: meta.bitrate || 0, channels: meta.channels || 0,
             fileSize: meta.fileSize || 0, mtimeMs: mt,

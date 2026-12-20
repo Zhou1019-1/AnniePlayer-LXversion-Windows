@@ -1239,10 +1239,13 @@ async function playAt(i, offsetSec = 0) {
   state.index = i;
   state.currentPath = t.path;
   state.currentStream = null;
-  // AM：本地起播前丢弃在线「音源·音质」临时文案；随后由本曲引擎 format 事件写入真实格式
+  // V5.2：切歌不再清空格式胶囊——引擎 format 事件是「格式变化才发」，同格式的下一首不会补发，
+  // 清空后胶囊就一直消失（切歌后常见，要等格式变化或重启才回来）。
+  // 这里改用上一次引擎实测格式兜底；格式真变了会有 format 事件覆盖。
   const amBridge = window.__annieAMInternal;
   if (amBridge && amBridge.S) {
-    amBridge.S.fmt = '';
+    var _lf = (typeof amBridge.lastFmt === 'function') ? amBridge.lastFmt() : '';
+    amBridge.S.fmt = _lf || '';
     if (amBridge.refreshBadge) amBridge.refreshBadge();
   }
   state.currentCue = t.cue ? { start: t.cue.start || 0, end: t.cue.end } : null; // Pro：CUE 分轨边界
@@ -1802,6 +1805,21 @@ $('#volume').oninput = async (e) => {
   if (window.annieStage) window.annieStage.setVolume(g);
   window.mine.saveSettings({ volume: g });
 };
+/* V5.2：经典主题音量图标悬停时滚轮上下调音量（每格 5，0–100） */
+(() => {
+  const wrap = $('#volume-wrap');
+  if (!wrap) return;
+  wrap.addEventListener('wheel', (e) => {
+    if (e.ctrlKey) return;                 // Ctrl+滚轮留给界面缩放
+    e.preventDefault();
+    const inp = $('#volume');
+    const cur = +inp.value;
+    const nv = Math.max(0, Math.min(100, cur + (e.deltaY < 0 ? 5 : -5)));
+    if (nv === cur) return;
+    inp.value = nv;
+    inp.oninput({ target: inp });
+  }, { passive: false });
+})();
 
 /* ---------------- 设备选择 ---------------- */
 async function refreshDevices() {
