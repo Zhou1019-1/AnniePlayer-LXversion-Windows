@@ -276,6 +276,21 @@ contextBridge.exposeInMainWorld('mine', {
     ipcRenderer.on('dlyrics:closed', listener);
     return () => ipcRenderer.removeListener('dlyrics:closed', listener);
   },
+  // Lyric V2 test integration
+  lyricsV2State: () => ipcRenderer.invoke('lyrics-v2:get-state'),
+  lyricsV2Command: (cmd, payload) => ipcRenderer.invoke('lyrics-v2:command', { cmd, payload: payload || {} }),
+  lyricsV2GetPresets: () => ipcRenderer.invoke('lyrics-v2:get-presets'),
+  lyricsV2Perf: () => ipcRenderer.invoke('lyrics-v2:perf'),
+  onLyricsV2State: (cb) => {
+    const listener = (_e, s) => cb(s);
+    ipcRenderer.on('lyrics-v2:state', listener);
+    return () => ipcRenderer.removeListener('lyrics-v2:state', listener);
+  },
+  onLyricsV2OpenSettings: (cb) => {
+    const listener = () => cb();
+    ipcRenderer.on('lyrics-v2:open-settings', listener);
+    return () => ipcRenderer.removeListener('lyrics-v2:open-settings', listener);
+  },
   dropExpand: (paths) => ipcRenderer.invoke('drop:expand', paths),
   dropClassify: (paths) => ipcRenderer.invoke('drop:classify', paths),
   getPathForFile: (file) => webUtils.getPathForFile(file),
@@ -312,6 +327,10 @@ contextBridge.exposeInMainWorld('mine', {
   backupRootCheck: (opts) => ipcRenderer.invoke('backup:rootCheck', opts), // Slice C：roots 可达性 + 映射预估
   backupRematch: () => ipcRenderer.invoke('backup:rematch'),           // Slice C：重启后二次匹配
   relaunchApp: () => ipcRenderer.invoke('app:relaunch'),
+  // P1-3：本地自动快照列表 / 立即备份 / 恢复指定快照（恢复后自动重启）
+  snapshotsList: () => ipcRenderer.invoke('snapshots:list'),
+  snapshotsBackupNow: () => ipcRenderer.invoke('snapshots:backupNow'),
+  snapshotsRestore: (name) => ipcRenderer.invoke('snapshots:restore', name),
 
   // V4.4.2：媒体库体检（H1-H9 报告 + 确认后修复 + 一键撤销 + 清单导出）
   healthScan: (opts) => ipcRenderer.invoke('health:scan', opts),

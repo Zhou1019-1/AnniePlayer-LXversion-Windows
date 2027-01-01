@@ -101,18 +101,29 @@
 
   /* ================== 桌面歌词（主窗口侧：开关 + 歌词行转发） ================== */
   let dlyrOn = false;
+  function setDlyrOn(on) {
+    on = !!on;
+    if (on === dlyrOn) return;
+    dlyrOn = on;
+    document.dispatchEvent(new CustomEvent('annie-dlyrics-changed', { detail: { on: dlyrOn } }));
+  }
   async function toggleDlyrics(force) {
     const want = force !== undefined ? force : !dlyrOn;
     if (want === dlyrOn) return;
     const r = await window.mine.dlyricsToggle().catch(() => null);
     if (!r) return;
-    dlyrOn = !!r.shown;
-    document.dispatchEvent(new CustomEvent('annie-dlyrics-changed', { detail: { on: dlyrOn } }));
+    setDlyrOn(!!r.shown);
   }
-  window.mine.onDlyricsClosed(() => {
-    dlyrOn = false;
-    document.dispatchEvent(new CustomEvent('annie-dlyrics-changed', { detail: { on: false } }));
-  });
+  window.mine.onDlyricsClosed(() => setDlyrOn(false));
+  // v0.1.28: the V2 window may be shown/restored by the main process (startup restore, fullscreen hide/show).
+  // dlyrOn used to be renderer-local and only changed by toggleDlyrics(); after a startup restore the window was
+  // visible while dlyrOn stayed false, so the 350ms dlyrics:line push below never ran and every song showed "暂无歌词".
+  // Follow the main-process module state (push events + one initial pull).
+  function syncDlyrFromV2(s) { if (s && typeof s === 'object') setDlyrOn(!!(s.enabled && s.visible !== false)); }
+  try {
+    if (window.mine.onLyricsV2State) window.mine.onLyricsV2State(syncDlyrFromV2);
+    if (window.mine.lyricsV2State) window.mine.lyricsV2State().then(syncDlyrFromV2).catch(() => { });
+  } catch (e) { }
   // V3.5.6+：暴露给三主题入口（AM 🎤 / FB2K 视图菜单 / 设置中心歌词页）
   window.annieDlyricsToggle = toggleDlyrics;
   window.annieDlyricsOn = () => dlyrOn;
@@ -145,19 +156,49 @@
     out.sort((a, b) => a.t - b.t);
     return out;
   }
+  let lyrRaw = '', lyrTly = '', lyrRly = '', lyrLoadedFor = null, lyrLoading = false; // Lyric V2: raw lyric + translation/romaji tracks + load state
+  const lyrOnlineWord = new Map();
+  function lyrHasWordTags(text) { return /<\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?>|<\d+,\d+>/.test(String(text || '')); }
+  function lyrApplyOnline(real, path) {
+    const e = lyrOnlineWord.get(real); if (!e || e.state !== 'done' || !e.result) return;
+    if (lyrFor !== path) return;
+    const r = e.result;
+    // 在线逐字版优先（LX 相对格式 <起点,时长>）；没有逐字版则保留本地普通 LRC；本地无词时才用在线普通 LRC 兜底
+    if (r.lxlyric && String(r.lxlyric).trim()) { lyrRaw = String(r.lxlyric); lyrTly = String(r.tlyric || ''); lyrRly = String(r.rlyric || ''); }
+    else if (!lyrRaw && r.lrc) { lyrRaw = String(r.lrc); lyrTly = String(r.tlyric || ''); lyrRly = String(r.rlyric || ''); }
+  }
+  function lyrTryOnlineWord(real, path) {
+    if (!real || real.includes('#') || /^https?:/i.test(real) || !window.mine.matchAutoLyric) return;
+    const e = lyrOnlineWord.get(real);
+    if (e) { if (e.state === 'done') lyrApplyOnline(real, path); return; }
+    lyrOnlineWord.set(real, { state: 'pending' });
+    window.mine.matchAutoLyric(real).then(function (r) {
+      lyrOnlineWord.set(real, { state: 'done', result: (r && r.ok) ? r : null });
+      lyrApplyOnline(real, path);
+    }).catch(function () { lyrOnlineWord.set(real, { state: 'done', result: null }); });
+  }
   function lyrLoad(path) {
     lyrFor = path || null;
-    lyrLines = [];
+    lyrLines = []; lyrRaw = ''; lyrTly = ''; lyrRly = ''; lyrLoadedFor = null; lyrLoading = !!path;
     if (!path) return;
     // 流媒体（洛雪/AM在线/Qobuz）：歌词由各来源注入 __annieStreamLrcByPath 并广播 annie-stream-lyric
     const sc = window.__annieStreamLrcByPath && window.__annieStreamLrcByPath[path];
-    if (sc) { lyrLines = parseLrc(sc); return; }
+    if (sc) {
+      lyrLines = parseLrc(sc);
+      lyrRaw = String((window.__annieStreamLxByPath && window.__annieStreamLxByPath[path]) || sc || '');
+      lyrTly = String((window.__annieStreamTlyByPath && window.__annieStreamTlyByPath[path]) || '');
+      lyrRly = String((window.__annieStreamRlyByPath && window.__annieStreamRlyByPath[path]) || '');
+      lyrLoadedFor = path; lyrLoading = false; return;
+    }
     if (path.startsWith('http')) return; // 未到时等 annie-stream-lyric 事件触发重载
     const real = path.includes('#cue') ? path.slice(0, path.indexOf('#cue')) : path;
     window.mine.lyrics(real).then(r => {
       if (lyrFor !== path) return;
-      if (r && r.ok && r.text) lyrLines = parseLrc(r.text);
-    }).catch(() => { });
+      if (r && r.ok && r.text) { lyrLines = parseLrc(r.text); lyrRaw = String(r.text || ''); }
+      lyrLoadedFor = path; lyrLoading = false;
+      // 本地普通 LRC（没有逐字标签）或没有歌词：向安妮在线匹配要一份逐字版，成功自动替换给 V2
+      if (!lyrRaw || !lyrHasWordTags(lyrRaw)) lyrTryOnlineWord(real, path);
+    }).catch(() => { if (lyrFor === path) { lyrLoadedFor = path; lyrLoading = false; if (!lyrRaw) lyrTryOnlineWord(real, path); } });
   }
   // 流媒体歌词到达：命中桌面歌词当前曲目则重载（否则 http 路径永远无词）
   document.addEventListener('annie-stream-lyric', (e) => {
@@ -187,13 +228,17 @@
   });
   setInterval(() => {
     if (!dlyrOn) return;
+    if (state.currentPath !== lyrFor) lyrLoad(state.currentPath);
     const l = getLyric();
     const t = state.queue[state.index];
-    // V3.5.5：附逐字时间轴与当前位置——桌面歌词窗渲染 karaoke 填充
+    const pos = window.annieLyrOff ? window.annieLyrOff.pos(state.currentPath, lyrAbs) : lyrAbs; // V3.5.15：歌词偏移
+    // V3.5.5：附逐字时间轴与当前位置；Lyric V2 另带整首原文 + 播放状态（时间轴/多行由 V2 渲染层负责）
     window.mine.dlyricsLine({
       cur: l.cur, next: l.next, title: t ? t.name.replace(/\.[^.]+$/, '') : '',
-      words: l.words, lineT: l.lineT, nextT: l.nextT,
-      pos: window.annieLyrOff ? window.annieLyrOff.pos(state.currentPath, lyrAbs) : lyrAbs, // V3.5.15：歌词偏移
+      words: l.words, lineT: l.lineT, nextT: l.nextT, pos,
+      raw: lyrRaw, tlyric: lyrTly, rlyric: lyrRly, trackId: lyrFor || state.currentPath || '',
+      posMs: Math.round((Number(pos) || 0) * 1000), playing: !!state.playing,
+      durationMs: Math.round((Number(state.duration) || 0) * 1000), loading: !!lyrLoading,
     });
   }, 350);
 

@@ -818,3 +818,42 @@
 - ✅ 覆盖升级实测（2026-12-13）：先安装正式 `setup-5.2.0.exe` 基线，启动应用（安装目录 9 个进程）后静默运行 `setup-5.2.1.exe /S /D=<instDir>` → 安装器退出码 0、安装目录进程归 0、版本 5.2.1.0、引擎 72,605,298 字节；随后启动 5.2.1，主程序/引擎/SMTC/wrapper/qemu 均正常拉起，`library.json` 可读。
 - ✅ **`$IsPowerShellAvailable` 语义是「0 = 可用，1 = 不可用」**（`allowOnlyOneInstallerInstance.nsh:45-62` 注释与赋值均如此）。V5.2.1 首版把判断写成 `!= 0`，导致自定义关闭逻辑实际只在「无 PowerShell」时执行、正常机器上走回退分支；已改为 `== 0` 并重建验证。
 - ✅ 签名事实纠正：本机 V5.2.0 与 V5.2.1 setup 经 `Get-AuthenticodeSignature` 均为 `NotSigned`。electron-builder 输出 `signing with signtool.exe` 不能作为嵌入 Authenticode 签名的验证证据；AGENTS 中“本地包已签名”的表述与实测不符，本轮不擅自改签名基础设施。
+
+## 九、V5.2.2 功能：存储安全（storeSafety）+ 桌面歌词 Lyric V2（v0.1.31）+ 诊断包 2.0 / 快照恢复 UI
+
+> 以下功能随 **V5.2.2** 发布（2027-01-01）：含存储安全隔离与自动快照、桌面歌词 Lyric V2 替换、诊断包 2.0 与设置页快照恢复面板。
+
+### 存储安全（storeSafety.js，P0 切片）✅已验证
+- `annie/main/storeSafety.js`（纯 Node，仅 fs/path，可被无 npm ci 的 CI 单测引用）：
+  - `quarantineCorruptStore(storePath, reason, {dir,keep})`：坏 `library.json` 复制到 `userData/store-quarantine/library.corrupt-<mtimeMs>-<size>.json` + `.reason.txt`，按 mtime+size 幂等、按 mtime 保留最新 3 份并连带清理 reason；只复制不移动原件。
+  - `maybeSnapshotStore(storePath, backupDir, {version,minIntervalMs,keep,nowMs})`：仅对「合法对象 JSON」库原子复制（tmp+rename）到 `userData/store-backups/library-<version>-<yyyyMMdd-HHmmss>.json`；触发条件＝无快照 / 最新快照版本不同 / 距最新快照 ≥24h（`fresh` 跳过）；轮转保留 5 份，删除严格限定传入目录与 `^library-.*\.json$` 前缀。
+- `main.js` 接入点：require 在 `main.js:32`；`loadStore` catch（`main.js:296-304`）先隔离坏库再回退默认空 store（防「坏 JSON → 空库 flush 覆盖原件」）；`app.whenReady` 启动快照（`main.js:342-350`），失败只记日志不影响启动；退出落盘沿用 `main.js:340` `before-quit` flushStore。
+- 测试 `scripts/store-safety-test.js`（19 用例，自研断言 + os.tmpdir）已加入 `ci.yml`；真机 GUI 验证（含注入坏库触发覆盖写后隔离副本完好、SHA256 还原一致）见 `P0-稳健性优化进度.md` 第 8 节。
+- `.gitignore` 含 `/Annie_source/`（防私有源码被 `git add .` 误加入，含内嵌 git 仓）。
+
+### 桌面歌词 V2（Lyric V2 v0.1.31，来自合作伙伴祝君佳 handover）✅已验证
+- 定位：**替换**原 `desktop-lyrics.html` 桌面歌词窗（同一进程内独立透明 `BrowserWindow`，不是第二个播放器，不重复解码音频）。数据源由主窗口 `proUi.js` 每 350ms 经 `dlyrics:line` 推送完整歌词 `raw/tlyric/rlyric`、`posMs`、`playing` 等；流媒体 `lxlyric/rlyric` 由 `am-stream.js`/`fb2k.js` 存入 `window.__annieStreamLxByPath` / `__annieStreamRlyByPath`；本地普通 LRC 自动调 `matchAutoLyric`（`onlineMatch.autoLyric` 已补返回 `lxlyric/rlyric`）在线匹配逐字，失败保留本地。
+- 模块清单（26 个，8 改 + 18 新增）：
+  - 主进程 `annie/main/lyrics-v2.js`（窗口生命周期、隐藏销毁重建、锁定穿透/鼠标穿透与面板互斥、12 DIP 拖拽拉伸与方向字号适配、紧贴高度 `fitHeight`、A± 锚点缩放 `scaleWindow`、多显示器救回与每模式记屏、重启恢复 `enabled`、防截屏 `setContentProtection`、全屏自动隐藏、纯音乐判定与悬停/暂停变淡 `cursorWatch`）；依赖同目录 5 个 `.cjs`：`lyrics-v2-size.cjs`（初始常量 36/900/150）、`lyrics-v2-presets.cjs`（39 套预设 + DEFAULT_V2_SETTINGS + applyPreset，由 presets.js 生成）、`lyrics-v2-detect.cjs`（纯音乐启发式）、`lyrics-v2-display.cjs`（纯函数多屏救回）、`lyrics-v2-preload.cjs`（歌词窗专用桥 `window.__lyricHost`：ready/onEvent/send，最小暴露面）。
+  - 渲染层 `annie/renderer/lyrics-v2/`：`app.js`、`lyric-renderer.js`（歌词文本均用 `textContent` 写入 DOM）、`style.css`、`index.html`、`presets.js`（ESM 预设源）、`cover-color.js`（封面取色预留，当前未接真实封面数据）、`engine/`（`lrc-parser.js` 支持标准 LRC 与 LX `<start,duration>` 逐字、`timeline.js` 行/词时间轴推进、`scale-logic.js`（12 DIP 热区与字号缩放规则）、`fade-logic.js`（悬停/暂停透明度纯规则））；另有 `annie/renderer/shared/`（fixtures/host-client，演示/测试支撑）。
+- 关键通道与数据：
+  - 对外/内部 IPC：保留旧入口 `dlyrics:toggle`、`dlyrics:line`、`dlyrics:ctl`（仅 lock 生效，旧 `payload.cmd` 播放控制不再转发）；`dlyrics:setCompat` / `dlyrics:getCompat` 已为兼容占位（**旧「兼容模式」开关不再生效**）。V2 专用 IPC：`lyrics-v2:command`（`handleControl`，cmd 含 set-mode/set-lock/set-font-size/set-settings/apply-preset/reset-settings/move-start/resize-start/fit-height/scale-window/position-bottom-center/start-hover-watch/check-hover-now 等）、`lyrics-v2:get-state`、`lyrics-v2:get-presets`、`lyrics-v2:perf`；歌词窗事件 `lyric:command`（校验 `e.sender === win.webContents`）/`lyric:event`/`lyric:ready`；主窗口事件 `lyrics-v2:state` / `lyrics-v2:open-settings`（`preload.js` 桥：`mine.lyricsV2State/lyricsV2Command/lyricsV2GetPresets/onLyricsV2State/onLyricsV2OpenSettings`）。
+  - 持久化：`<userData>/lyrics-v2-state.json`（tmp+rename 原子写，含 enabled/locked/alwaysOnTop/mode/boundsByMode/displayByMode/settings），崩溃日志 `<userData>/lyrics-v2-crash.log`（>1MB 自动截断）；按曲歌词偏移与 AM/FB2K 共用 `annieplayer.lyroffset`；旧桌面歌词 localStorage `annieplayer.pro.dlyrics` 与 `ui.dlyrBounds` **不迁移**。
+  - 悬停/暂停变淡（v0.1.31）：规则在 `engine/fade-logic.js`——优先级 `controlsVisible(顶部30%) > pointerInside(悬停) > playing===false(暂停) > normal`，默认 `hoverOpacity=0.08`、`pauseOpacity=0.20`；窗口内光标判定由主进程 `cursorWatch` 每 50ms 采样真实光标位置（`pointerInside` 只由采样结果更新，防转发事件抖动闪烁）；滑条调 100% 即关闭变淡。
+- 我方合入时做的上游工程修正（与 handover 原版的差异，🔍后续不要误回退）：
+  1. `lyrics-v2.js` 版本改为源码常量 `LYRICS_V2_VERSION = '0.1.31'`（不再读构建期 `version.json`——上游 `dist` / `release.yml` 不生成该文件，否则会显示 `v0.0.0`）。
+  2. `lyrics-v2-size.cjs` 删除了 AnyListen（AGPL-3.0+非商用）参考死公式 `classicWindowSize`/`getFontSizeLevel`/`WIDTH_BY_FONT_NUM`/`EXTENDED_LINES`（运行时不使用），全仓引用为 0；原 `anylisten-size.test.mjs` 未入库。
+  3. `scripts/check-syntax.js` 正则改为 `/\.(c?js)$/` 把 `.cjs` 纳入语法门禁；设置页去掉「测试版」字样，`index.html` 标题改为「安妮桌面歌词」；`crashLog` 增加 1MB 截断。
+- 测试与真机验证：新增纯 Node 测试 `scripts/lyrics-v2-test.js`（23 用例，已加入 `ci.yml`）；`check-syntax` 扩后 198 文件 0 失败；主工作区 dev Electron 实测：无 `version.json` 时版本返回 `0.1.31`、窗口标题「安妮桌面歌词」、开关/隐藏持久化正常、与 P0 退出处理共存 Browser.close 退出码 0、主/歌词窗 0 运行时异常（隔离预览另经用户手测确认悬停变淡有效、无闪烁）。
+- 已知边界/待下版发版时处理：旧「兼容模式（不透明窗）」不可再用（高 DPI 用户若反馈透明窗鼠标问题需关注）；歌词条不再提供 ⏮/⏯/⏭ 播放控制按钮（改在顶部 30% 控制条调窗口）；封面取色未接真实封面；发版时需按 AGENTS 七步流程补 `package.json` changelog、`helpContent.js`（歌词章节说明 V2 桌面歌词用法 + 新增自动快照与恢复说明）、`更新日志.md`、`npm run gen:help`，并建议恢复或核实公告里对旧桌面歌词习惯的说明。
+
+### 诊断包 2.0 与快照恢复 UI（V5.2.2）✅已验证
+- **`annie/main/diagExtras.js`**（纯 Node，仅 fs/path）：`createRing(limit)`、`sanitizeUrl`（只留 origin+pathname，剥离全部 query/hash 中的 ekey/token/签名）、`sanitizeText`（内嵌 URL 去 query/hash + 敏感键值 `[redacted]` + 截断）、`inspectResolveResult`（只读判定取址成败：`result.url` 非空且 `playable !== false`）、`buildStoreSafetySummary(userDataDir)`（快照与隔离清单 + `.reason.txt` 原因文本，**隔离 JSON 正文因含曲库隐私永不入包**）、`buildDiagEventsEntry`（生成 `diag-events.json` 条目）。
+- `diag:export` zip：原有 8 个数据条目与 main-process-errors 保持完全不变，**仅追加第 9 个文件 `diag-events.json`**（`main.js` 内 `buildZip([...])` 尾部），内含 `updater` 事件缓冲（60 条，不含 download-progress 百分比刷屏，经 `sendUpd` 记录）、`streamResolve`（`{counts:{ok,fail}}` 与最近 30 条失败 `{t,source,quality,reason,url(脱敏)}`）、`storeSafety` 摘要。
+- 取址挂钩：`main.js` `ipcMain.handle('stream:songUrl')` 改为 async 包装，try/catch 中记录计数与失败脱敏信息后**原样 return 原结果 / 原样 throw 原异常**，不改变任何播放/下载契约。更新事件挂钩：`setupAutoUpdate` 的 `sendUpd` 中除 `downloading` 外推入 `__updateDiagRing`（error 消息经 `sanitizeText`）。
+- **`storeSafety.js` 追加函数**（原 P0 函数未改动）：`isValidSnapshotName`（白名单 `/^library-[A-Za-z0-9._-]+-\d{8}-\d{6}\.json$/` + `path.basename===name`）、`listStoreSnapshots(backupDir, limit)`、`forceSnapshotStore`（`minIntervalMs:0` 强制拍且同秒自动 +1s 避让文件名冲突，沿用 keep=5 轮转）、`restoreStoreSnapshot`（先验快照 JSON 合法再动盘 → 当前库合法时先原子备份为 `backupDir/pre-restore-<yyyyMMdd-HHmmss>.json`（`pre-restore-` 前缀不匹配普通快照正则，不占 5 份名额，单独轮转保留 3 份）→ tmp+rename 写回快照，返回 `{ok, store:解析后的快照对象, restoredFrom, preRestoreName, restoredStats}`）。
+- 主进程快照 IPC（`main.js` `app:relaunch` 后）与 `preload.js` 桥：
+  - `snapshots:list` → `mine.snapshotsList()`；`snapshots:backupNow` → `mine.snapshotsBackupNow()`（先 `flushStore()` 再强制拍）。
+  - `snapshots:restore(name)` → `mine.snapshotsRestore(name)`：①先 `flushStore()` 保证 pre-restore 含最近防抖改动 → ②调 `storeSafety.restoreStoreSnapshot` 写盘 → ③**关键**：`_storeMem = r.store; _storeDirty = false; clearTimeout(_storeTimer); _storeTimer = null;`（防旧内存随后 flush 覆盖恢复结果）→ `setupLibraryWatch()` → ④`setTimeout(350ms)` 后 `app.relaunch(); app.quit()` 走完整退出链重启；异常时返回 `{ok:false, reason}` 不重启。
+- 设置页 UI：`settings.js` 在 `sFk`（「工具」设置页 `pgTools`「曲库工具（Pro）」）中「导出诊断信息」之前新增「自动快照与恢复」行与 `.set-hc-card` 面板（复用 `set-hc-item`/`btn-ghost`/`bkFmtBytes` 样式）：「立即备份」「快照列表」按钮、每份快照显示版本+本地时间+大小+「恢复」按钮（`confirm` 确认后调 `snapshotsRestore`），`confirm` 取消时不发起恢复。「导出诊断信息」提示文案已同步包含更新与取址错误。
+- 测试：`scripts/p1-diag-snapshot-test.js`（40 用例纯 Node，含 `diagZip.buildZip` 生成 ZIP 保留原有文件名 + 含 `diag-events.json`）已加入 `ci.yml`；`check-syntax`（含 `.cjs`）200 文件 0 失败；隔离 UI 冒烟验证面板渲染/立即备份落盘/取消恢复零副作用通过。P1-2 镜像更新、P1-4 签名按用户决定不做。

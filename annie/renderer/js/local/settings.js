@@ -1644,7 +1644,7 @@
     // —— 桌面歌词开关（窗口开关，状态跟随 annie-dlyrics-changed） ——
     var dlRow = markItem(el('div', 'set-row'), '桌面歌词 desktop lyrics 悬浮 置顶 逐字');
     var dlLab = el('div'); dlLab.appendChild(el('div', '', '桌面歌词'));
-    dlLab.appendChild(el('div', 'set-hint', '屏幕上方悬浮歌词条，本地逐字歌词有卡拉OK填充；快捷键 Alt+L'));
+    dlLab.appendChild(el('div', 'set-hint', '悬浮透明歌词（V2）：顶部控制条，锁定后鼠标穿透与悬停变淡；快捷键 Alt+L'));
     var dlChk = document.createElement('input'); dlChk.type = 'checkbox';
     dlChk.checked = !!(window.annieDlyricsOn && window.annieDlyricsOn());
     dlChk.onchange = function () { if (window.annieDlyricsToggle) window.annieDlyricsToggle(); };
@@ -1652,84 +1652,246 @@
     dlRow.appendChild(dlLab); dlRow.appendChild(dlChk);
     sLg.appendChild(dlRow);
 
-    // —— 桌面歌词外观（与歌词条 ⚙ 面板同一份 LS 配置，歌词条经 storage 事件实时套用；
-    //    部分机器透明窗不响应悬停/鼠标，这里是兜底入口） ——
-    var DL_LS = 'annieplayer.pro.dlyrics';
-    var DL_DEF = { scale: 1, opacity: 1, locked: false, color: '#ffd23f', nextColor: 'rgba(232,234,240,.65)', align: 'center', single: false, bg: 55 };
-    function dlCfgGet() {
-      var c = {}; try { c = JSON.parse(localStorage.getItem(DL_LS) || '{}') || {}; } catch (e) { }
-      for (var k in DL_DEF) if (c[k] === undefined) c[k] = DL_DEF[k];
-      return c;
-    }
-    function dlCfgSet(k, v) { var c = dlCfgGet(); c[k] = v; try { localStorage.setItem(DL_LS, JSON.stringify(c)); } catch (e) { } }
-    var dlG = section(pgLyrics, '桌面歌词外观');
-    function dlSwatchRow(label, key, colors, kw) {
-      var r = markItem(el('div', 'set-row'), kw);
-      var head = el('div', 'set-row-head');
-      head.appendChild(el('span', 'set-label', label));
-      var sw = el('div'); sw.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap';
-      var cur = dlCfgGet()[key];
-      colors.forEach(function (c) {
-        var dot = el('i');
-        dot.style.cssText = 'width:18px;height:18px;border-radius:50%;cursor:pointer;background:' + c +
-          ';border:2px solid ' + (c === cur ? '#fff' : 'transparent');
-        dot.onclick = function () {
-          dlCfgSet(key, c);
-          sw.querySelectorAll('i').forEach(function (x) { x.style.borderColor = 'transparent'; });
-          dot.style.borderColor = '#fff';
-        };
-        sw.appendChild(dot);
-      });
-      head.appendChild(sw); r.appendChild(head); dlG.appendChild(r);
-    }
-    dlSwatchRow('当前行颜色', 'color', ['#ffd23f', '#ff5f7e', '#4fc3f7', '#7ee787', '#c792ea', '#ffffff'], '桌面歌词 当前行 颜色 color');
-    dlSwatchRow('未唱/下一行颜色', 'nextColor', ['rgba(232,234,240,.65)', 'rgba(255,255,255,.9)', 'rgba(255,210,63,.6)', 'rgba(138,144,165,.8)'], '桌面歌词 下一行 未唱 颜色 next color');
-    var dlAlRow = markItem(el('div', 'set-row'), '桌面歌词 对齐 左 中 右 align');
-    var dlAlHead = el('div', 'set-row-head');
-    dlAlHead.appendChild(el('span', 'set-label', '对齐'));
-    var dlAlSel = document.createElement('select');
-    [['left', '左对齐'], ['center', '居中'], ['right', '右对齐']].forEach(function (o) {
-      var op = document.createElement('option'); op.value = o[0]; op.textContent = o[1]; dlAlSel.appendChild(op);
+    // —— 桌面歌词 V2（测试版）：字号 / 模式 / 位置预设 / 锁定 / 置顶 ——
+    var dlV2G = section(pgLyrics, '桌面歌词 V2');
+    if (window.mine.onLyricsV2OpenSettings) window.mine.onLyricsV2OpenSettings(function () {
+      if (window.annieSettings && window.annieSettings.openPage) window.annieSettings.openPage('lyrics');
     });
-    dlAlSel.value = dlCfgGet().align;
-    dlAlSel.onchange = function () { dlCfgSet('align', dlAlSel.value); };
-    dlAlHead.appendChild(dlAlSel); dlAlRow.appendChild(dlAlHead); dlG.appendChild(dlAlRow);
-    var dlSgRow = markItem(el('label', 'set-check'), '桌面歌词 单行模式 只显示当前行 single line');
-    var dlSgChk = document.createElement('input'); dlSgChk.type = 'checkbox';
-    dlSgChk.checked = !!dlCfgGet().single;
-    dlSgChk.onchange = function () { dlCfgSet('single', dlSgChk.checked); };
-    dlSgRow.appendChild(dlSgChk); dlSgRow.appendChild(el('span', '', '单行模式（只显示当前行）'));
-    dlG.appendChild(dlSgRow);
-    // V4.3.13：锁定也在这里——歌词条悬停/点击失灵的机器上，这是解锁的唯一可达入口
-    var dlLkRow = markItem(el('label', 'set-check'), '桌面歌词 锁定 鼠标穿透 lock mouse-through');
-    var dlLkChk = document.createElement('input'); dlLkChk.type = 'checkbox';
-    dlLkChk.checked = !!dlCfgGet().locked;
-    dlLkChk.onchange = function () { dlCfgSet('locked', dlLkChk.checked); };
-    dlLkRow.appendChild(dlLkChk); dlLkRow.appendChild(el('span', '', '锁定桌面歌词（鼠标穿透，点不到歌词条）'));
-    dlG.appendChild(dlLkRow);
-    // 兼容模式：高 DPI（缩放≠100%）下透明窗鼠标事件会整个丢失（Electron/Windows 已知未解 bug）
-    // → 重建为不透明窗口，牺牲圆角透明换 100% 可点可拖；开关后歌词条自动重建
-    var dlCpRow = markItem(el('label', 'set-check'), '桌面歌词 兼容模式 鼠标失灵 点不到 拖不动 透明窗 compat high dpi');
-    var dlCpChk = document.createElement('input'); dlCpChk.type = 'checkbox';
-    if (window.mine.dlyricsGetCompat) window.mine.dlyricsGetCompat().then(function (v) { dlCpChk.checked = !!v; });
-    dlCpChk.onchange = function () { if (window.mine.dlyricsSetCompat) window.mine.dlyricsSetCompat(dlCpChk.checked); };
-    dlCpRow.appendChild(dlCpChk); dlCpRow.appendChild(el('span', '', '兼容模式（歌词条点不到/拖不动时开启：纯色底，牺牲圆角透明）'));
-    dlG.appendChild(dlCpRow);
-    function dlSliderRow(label, key, min, max, step, fmt, kw) {
+    var dlV2 = { state: null };
+    function dlV2Cmd(cmd, payload) { return window.mine.lyricsV2Command ? window.mine.lyricsV2Command(cmd, payload) : Promise.resolve(null); }
+    function dlV2Btn(label, title) {
+      var b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.title = title || '';
+      b.style.cssText = 'min-width:30px;height:24px;padding:0 8px;margin:0 2px;border:1px solid rgba(255,255,255,.22);border-radius:6px;background:rgba(255,255,255,.06);color:inherit;cursor:pointer;font-size:12px';
+      return b;
+    }
+    function dlV2HeadRow(kw, label) {
       var row = markItem(el('div', 'set-row'), kw);
       var head = el('div', 'set-row-head');
+      head.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%';
       head.appendChild(el('span', 'set-label', label));
-      var cur = Number(dlCfgGet()[key]); if (!isFinite(cur)) cur = DL_DEF[key];
-      var val = el('span', 'set-val', fmt(cur));
-      head.appendChild(val); row.appendChild(head);
-      var input = document.createElement('input');
-      input.type = 'range'; input.min = min; input.max = max; input.step = step; input.value = cur;
-      input.oninput = function () { var v = Number(input.value); val.textContent = fmt(v); dlCfgSet(key, v); };
-      row.appendChild(input); dlG.appendChild(row);
+      var ctl = el('div'); ctl.style.cssText = 'display:flex;align-items:center;gap:4px';
+      head.appendChild(ctl); row.appendChild(head); dlV2G.appendChild(row);
+      return ctl;
     }
-    dlSliderRow('字号', 'scale', 0.6, 2.2, 0.05, function (v) { return Math.round(v * 100) + '%'; }, '桌面歌词 字号 大小 font size');
-    dlSliderRow('背景深浅', 'bg', 0, 85, 5, function (v) { return Math.round(v) + '%'; }, '桌面歌词 背景 深浅 background');
-    dlSliderRow('窗口不透明度', 'opacity', 0.3, 1, 0.05, function (v) { return Math.round(v * 100) + '%'; }, '桌面歌词 不透明度 opacity');
+    var dlV2Ctl = dlV2HeadRow('桌面歌词 v2 字号 大小 font size A+ A-', '字号');
+    var dlV2Minus = dlV2Btn('A−', '缩小基础字号'); var dlV2Px = el('span', 'set-val', '35 px'); var dlV2Plus = dlV2Btn('A+', '放大基础字号');
+    dlV2Minus.onclick = function () { var cur = (dlV2.state && dlV2.state.settings && dlV2.state.settings.fontSize) || 35; dlV2Cmd('set-font-size', { value: Math.max(16, Math.round((cur - 2) * 10) / 10) }); };
+    dlV2Plus.onclick = function () { var cur = (dlV2.state && dlV2.state.settings && dlV2.state.settings.fontSize) || 35; dlV2Cmd('set-font-size', { value: Math.min(72, Math.round((cur + 2) * 10) / 10) }); };
+    dlV2Ctl.appendChild(dlV2Minus); dlV2Ctl.appendChild(dlV2Px); dlV2Ctl.appendChild(dlV2Plus);
+
+    var dlV2ModeCtl = dlV2HeadRow('桌面歌词 v2 模式 双行 多行 单行 mode', '模式');
+    var dlV2ModeBtns = {};
+    [['classic', '双行'], ['multi', '多行'], ['single', '单行']].forEach(function (m) {
+      var b = dlV2Btn(m[1], '切换为' + m[1] + '模式'); b.dataset.v2mode = m[0];
+      b.onclick = function () { dlV2Cmd('set-mode', { mode: m[0] }); };
+      dlV2ModeBtns[m[0]] = b; dlV2ModeCtl.appendChild(b);
+    });
+
+    var dlV2PosCtl = dlV2HeadRow('桌面歌词 v2 位置预设 底部居中 任务栏上方 position', '位置预设');
+    var dlV2PosBtn = dlV2Btn('底部居中（任务栏上方）', '把桌面歌词移动到当前显示器底部居中、任务栏上方');
+    dlV2PosBtn.onclick = function () { dlV2Cmd('position-bottom-center', {}); };
+    dlV2PosCtl.appendChild(dlV2PosBtn);
+
+    var dlV2PresetCtl = dlV2HeadRow('桌面歌词 v2 预设 样式 配色 preset 主流播放器', '预设样式');
+    var dlV2PresetSel = document.createElement('select');
+    dlV2PresetSel.id = 'dl-v2-preset';
+    dlV2PresetSel.style.cssText = 'min-width:230px;max-width:360px;height:26px;padding:0 6px;border:1px solid rgba(255,255,255,.22);border-radius:6px;background:rgba(16,24,41,.85);color:inherit;font-size:12px';
+    dlV2PresetCtl.appendChild(dlV2PresetSel);
+    var dlV2PresetNote = markItem(el('div', 'set-hint'), '桌面歌词 v2 preset note'); dlV2G.appendChild(dlV2PresetNote);
+    var dlV2PresetsLoaded = false;
+    function dlV2SyncPresetNote() { var op = dlV2PresetSel.options[dlV2PresetSel.selectedIndex]; dlV2PresetNote.textContent = op ? (op.title || '') : ''; }
+    window.mine.lyricsV2GetPresets && window.mine.lyricsV2GetPresets().then(function (res) {
+      if (!res || !res.presets) return;
+      var groups = {};
+      ['官方取色', '官方预设', '风格参考'].forEach(function (tag) {
+        var g = document.createElement('optgroup');
+        g.label = tag + '（' + res.presets.filter(function (p) { return p.group === tag; }).length + '）';
+        groups[tag] = g; dlV2PresetSel.appendChild(g);
+      });
+      res.presets.forEach(function (p) {
+        var o = document.createElement('option'); o.value = p.id; o.textContent = p.name; o.title = p.note || '';
+        (groups[p.group] || groups['风格参考']).appendChild(o);
+      });
+      dlV2PresetSel.value = res.current || 'annie-legacy'; dlV2SyncPresetNote(); dlV2PresetsLoaded = true;
+    }).catch(function () { });
+    dlV2PresetSel.onchange = function () { dlV2Cmd('apply-preset', { id: dlV2PresetSel.value }); dlV2SyncPresetNote(); };
+
+    var dlV2OffCtl = dlV2HeadRow('桌面歌词 v2 歌词偏移 同步 offset 延后 提前 校准', '歌词偏移（按曲记忆）');
+    var dlV2OffMinus = dlV2Btn('−0.5s', '歌词延后 0.5 秒（歌词比声音快时点）');
+    var dlV2OffVal = el('span', 'set-val', '0.0s');
+    var dlV2OffPlus = dlV2Btn('+0.5s', '歌词提前 0.5 秒（歌词比声音慢时点）');
+    var dlV2OffReset = dlV2Btn('↺', '重置本曲偏移');
+    function dlV2OffsetPath() { return (window.state && window.state.currentPath) || ''; }
+    function dlV2RefreshOffset() { dlV2OffVal.textContent = window.annieLyrOff ? window.annieLyrOff.fmt(window.annieLyrOff.get(dlV2OffsetPath())) : '0.0s'; }
+    function dlV2AdjustOffset(delta) {
+      var p = dlV2OffsetPath();
+      if (!window.annieLyrOff || !p) { try { if (typeof proToast === 'function') proToast('未在播放，无法校准'); } catch (e) { } return; }
+      if (delta === 0) window.annieLyrOff.set(p, 0); else window.annieLyrOff.adjust(p, delta);
+      dlV2RefreshOffset();
+    }
+    dlV2OffMinus.onclick = function () { dlV2AdjustOffset(-0.5); };
+    dlV2OffPlus.onclick = function () { dlV2AdjustOffset(0.5); };
+    dlV2OffReset.onclick = function () { dlV2AdjustOffset(0); };
+    dlV2OffCtl.appendChild(dlV2OffMinus); dlV2OffCtl.appendChild(dlV2OffVal); dlV2OffCtl.appendChild(dlV2OffPlus); dlV2OffCtl.appendChild(dlV2OffReset);
+    dlV2RefreshOffset();
+
+    function dlV2CheckRow(kw, label, key) {
+      var row = markItem(el('label', 'set-check'), kw);
+      var chk = document.createElement('input'); chk.type = 'checkbox';
+      chk.onchange = function () { var patch = {}; patch[key] = chk.checked; dlV2Cmd('set-settings', { patch: patch }); };
+      row.appendChild(chk); row.appendChild(el('span', '', label)); dlV2G.appendChild(row);
+      return chk;
+    }
+    var dlV2TrChk = dlV2CheckRow('桌面歌词 v2 译文 翻译 showTranslation', '显示译文行（需要歌词带译文）', 'showTranslation');
+    var dlV2RoChk = dlV2CheckRow('桌面歌词 v2 罗马音 showRomaji', '显示罗马音行（需要歌词带罗马音）', 'showRomaji');
+
+    // ---- v0.1.31: hover / pause opacity (0-100%, persisted immediately through set-settings) ----
+    function dlV2FadeRow(kw, label, key, defaultPct) {
+      var row = markItem(el('div', 'set-row'), kw);
+      var head = el('div', 'set-row-head'); head.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%';
+      var left = el('div'); left.appendChild(el('span', 'set-label', label));
+      left.appendChild(el('div', 'set-hint', '默认 ' + defaultPct + '%（0–100%）'));
+      head.appendChild(left);
+      var ctl = el('div'); ctl.style.cssText = 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end';
+      var input = document.createElement('input'); input.type = 'range'; input.min = '0'; input.max = '100'; input.step = '1';
+      input.style.cssText = 'width:150px'; input.dataset.v2fade = key;
+      var val = el('span', 'set-val', defaultPct + '%');
+      var reset = dlV2Btn('重置', '恢复默认 ' + defaultPct + '%');
+      input.oninput = function () {
+        var pct = Math.max(0, Math.min(100, Math.round(Number(input.value) || 0)));
+        val.textContent = pct + '%'; var patch = {}; patch[key] = pct / 100;
+        dlV2Cmd('set-settings', { patch: patch });
+      };
+      reset.onclick = function () {
+        input.value = String(defaultPct); val.textContent = defaultPct + '%'; var patch = {}; patch[key] = defaultPct / 100;
+        dlV2Cmd('set-settings', { patch: patch });
+      };
+      ctl.appendChild(input); ctl.appendChild(val); ctl.appendChild(reset); head.appendChild(ctl); row.appendChild(head); dlV2G.appendChild(row);
+      return { input: input, val: val, defPct: defaultPct, key: key };
+    }
+    var dlV2HoverRow = dlV2FadeRow('桌面歌词 v2 悬停透明度 hoverOpacity fade hover', '悬停透明度', 'hoverOpacity', 8);
+    var dlV2PauseRow = dlV2FadeRow('桌面歌词 v2 暂停透明度 pauseOpacity fade pause', '暂停透明度', 'pauseOpacity', 20);
+
+    // ---- 外观自定义（全部走既有 set-settings 接口） ----
+    var dlV2AdvG = section(pgLyrics, '桌面歌词 V2 · 外观自定义');
+    function advRow(kw, label) {
+      var row = markItem(el('div', 'set-row'), kw);
+      var head = el('div', 'set-row-head');
+      head.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%';
+      head.appendChild(el('span', 'set-label', label));
+      var ctl = el('div'); ctl.style.cssText = 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end';
+      head.appendChild(ctl); row.appendChild(head); dlV2AdvG.appendChild(row); return ctl;
+    }
+    function advPatch(key, value) { var patch = {}; patch[key] = value; dlV2Cmd('set-settings', { patch: patch }); }
+    function advColor(kw, label, key) {
+      var ctl = advRow(kw, label); var input = document.createElement('input'); input.type = 'color';
+      input.style.cssText = 'width:44px;height:24px;border:none;background:none;padding:0;cursor:pointer';
+      var timer = null; input.oninput = function () { clearTimeout(timer); var v = input.value; timer = setTimeout(function () { advPatch(key, v); }, 120); };
+      ctl.appendChild(input); return input;
+    }
+    function advSelect(kw, label, key, options) {
+      var ctl = advRow(kw, label); var sel = document.createElement('select');
+      sel.style.cssText = 'min-width:170px;max-width:320px;height:26px;padding:0 6px;border:1px solid rgba(255,255,255,.22);border-radius:6px;background:rgba(16,24,41,.85);color:inherit;font-size:12px';
+      options.forEach(function (o) { var op = document.createElement('option'); op.value = String(o[0]); op.textContent = o[1]; sel.appendChild(op); });
+      sel.onchange = function () { var raw = sel.value; var v = raw === 'true' ? true : raw === 'false' ? false : (isNaN(Number(raw)) ? raw : Number(raw)); advPatch(key, v); };
+      ctl.appendChild(sel); return sel;
+    }
+    function advCheck(kw, label, key) {
+      var ctl = advRow(kw, label); var chk = document.createElement('input'); chk.type = 'checkbox';
+      chk.onchange = function () { advPatch(key, chk.checked); }; ctl.appendChild(chk); return chk;
+    }
+    function advSlider(kw, label, key, min, max, step, fmt) {
+      var ctl = advRow(kw, label); var val = el('span', 'set-val', '');
+      var input = document.createElement('input'); input.type = 'range'; input.min = min; input.max = max; input.step = step; input.style.cssText = 'width:150px';
+      var f = fmt || function (v) { return String(v); }; var timer = null;
+      input.oninput = function () { var v = Number(input.value); val.textContent = f(v); clearTimeout(timer); timer = setTimeout(function () { advPatch(key, v); }, 150); };
+      ctl.appendChild(input); ctl.appendChild(val); return { input: input, val: val, fmt: f };
+    }
+    var advUnplayed = advColor('桌面歌词 v2 未唱颜色 color unplayed', '未唱颜色', 'unplayed');
+    var advSungStart = advColor('桌面歌词 v2 已唱起点颜色 color sungStart', '已唱·起点', 'sungStart');
+    var advSungMid = advColor('桌面歌词 v2 已唱中间颜色 color sungMid', '已唱·中点', 'sungMid');
+    var advSungEnd = advColor('桌面歌词 v2 已唱终点颜色 color sungEnd', '已唱·终点', 'sungEnd');
+    var advTranslation = advColor('桌面歌词 v2 译文颜色 color translation', '译文颜色', 'translation');
+    var advStroke = advColor('桌面歌词 v2 描边颜色 color stroke', '描边颜色', 'stroke');
+    var advShadow = advColor('桌面歌词 v2 阴影颜色 color shadow', '阴影颜色', 'shadow');
+    var advGlowColor = advColor('桌面歌词 v2 发光颜色 color glowColor', '发光颜色', 'glowColor');
+    var advFont = advSelect('桌面歌词 v2 字体 font family', '字体', 'fontFamily', [
+      ['"Microsoft YaHei UI", "Segoe UI", sans-serif', '微软雅黑 UI'], ['"Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", sans-serif', 'Segoe UI Variable'],
+      ['SimSun, "Songti SC", serif', '宋体'], ['KaiTi, "Kaiti SC", serif', '楷体'], ['"Microsoft JhengHei UI", "Microsoft YaHei UI", sans-serif', '微软正黑体'], ['Georgia, "Times New Roman", serif', 'Georgia']
+    ]);
+    var advGradient = advSelect('桌面歌词 v2 逐字 渐变 gradientMode', '逐字递进', 'gradientMode', [['line', '整行连续渐变'], ['word', '每词内部渐变'], ['solid', '单色已唱']]);
+    var advFontWeight = advSlider('桌面歌词 v2 字重 fontWeight', '字重', 'fontWeight', 300, 900, 100, function (v) { return String(v); });
+    var advFontSize = advSlider('桌面歌词 v2 字号 fontSize', '字号（拖到任意值）', 'fontSize', 16, 72, 1, function (v) { return v + ' px'; });
+    var advGlow = advCheck('桌面歌词 v2 发光 glow', '开启发光（用当前发光颜色）', 'glow');
+    var advUnplayedAlpha = advSlider('桌面歌词 v2 未唱透明度 unplayedAlpha', '未唱透明度', 'unplayedAlpha', 0, 1, 0.05, function (v) { return Math.round(v * 100) + '%'; });
+    var advTransAlpha = advSlider('桌面歌词 v2 译文透明度 translationAlpha', '译文透明度', 'translationAlpha', 0, 1, 0.05, function (v) { return Math.round(v * 100) + '%'; });
+    var advTextAlpha = advSlider('桌面歌词 v2 文字透明度 textAlpha', '整体文字透明度', 'textAlpha', 0.1, 1, 0.05, function (v) { return Math.round(v * 100) + '%'; });
+    var advBgAlpha = advSlider('桌面歌词 v2 底板浓度 backgroundAlpha', '底板浓度', 'backgroundAlpha', 0, 0.85, 0.05, function (v) { return Math.round(v * 100) + '%'; });
+    var advStrokeWidth = advSlider('桌面歌词 v2 描边宽度 strokeWidth', '描边宽度', 'strokeWidth', 0, 4, 0.1, function (v) { return v.toFixed(1) + ' px'; });
+    var advShadowBlur = advSlider('桌面歌词 v2 阴影模糊 shadowBlur', '阴影模糊', 'shadowBlur', 0, 20, 1, function (v) { return v + ' px'; });
+    var advLetterSpacing = advSlider('桌面歌词 v2 字间距 letterSpacing', '字间距', 'letterSpacing', 0, 0.15, 0.005, function (v) { return v.toFixed(3) + ' em'; });
+    var advLineGap = advSlider('桌面歌词 v2 行距 lineGap', '行距', 'lineGap', 0, 24, 1, function (v) { return v + ' px'; });
+    var advFrameCap = advSelect('桌面歌词 v2 帧率 frameCap', '帧率', 'frameCap', [['60', '60 fps'], ['120', '120 fps'], ['0', '跟随显示']]);
+    var advScreenProtection = advCheck('桌面歌词 v2 防截屏 screenProtection', '防截屏（黑屏保护，默认关）', 'screenProtection');
+    var advSwapLang = advCheck('桌面歌词 v2 主副语言交换 swapLanguages', '原文/译文对调（需要译文）', 'swapLanguages');
+    var advFullscreenHide = advCheck('桌面歌词 v2 全屏自动隐藏 fullscreenHide', '全屏时自动隐藏歌词（退出全屏恢复）', 'fullscreenHide');
+    var advEmptyMode = advSelect('桌面歌词 v2 无歌词 方案 emptyMode', '无歌词/加载失败时', 'emptyMode', [['A', '方案A：显示提示（失败3秒后隐藏）'], ['B', '方案B：直接隐藏'], ['C', '方案C：一直提示']]);
+    var advShowInstrumental = advCheck('桌面歌词 v2 纯音乐显示 showInstrumental', '纯音乐时显示提示（识别到纯音乐才生效）', 'showInstrumental');
+    var advHideInstrumental = advCheck('桌面歌词 v2 纯音乐隐藏 hideInstrumental', '纯音乐时隐藏歌词窗', 'hideInstrumental');
+    var advInstrCtl = advRow('桌面歌词 v2 纯音乐文案 instrumentalText', '纯音乐提示文字');
+    var advInstrText = document.createElement('input'); advInstrText.type = 'text';
+    advInstrText.style.cssText = 'width:220px;height:26px;padding:0 6px;border:1px solid rgba(255,255,255,.22);border-radius:6px;background:rgba(16,24,41,.85);color:inherit;font-size:12px';
+    var instrTimer = null; advInstrText.oninput = function () { clearTimeout(instrTimer); var v = advInstrText.value; instrTimer = setTimeout(function () { advPatch('instrumentalText', v); }, 250); };
+    advInstrCtl.appendChild(advInstrText);
+    var advResetCtl = advRow('桌面歌词 v2 恢复默认外观 reset-settings', '恢复默认外观');
+    var advResetBtn = dlV2Btn('恢复默认外观', '恢复默认配色/字体/描边/阴影/发光/透明度等，不改字号、窗口与上方开关');
+    advResetBtn.onclick = function () { dlV2Cmd('reset-settings', {}); };
+    advResetCtl.appendChild(advResetBtn);
+    function dlV2RenderAdv(s) {
+      var st = (s && s.settings) || {}; var ae = document.activeElement;
+      [ [advUnplayed,'unplayed'], [advSungStart,'sungStart'], [advSungMid,'sungMid'], [advSungEnd,'sungEnd'], [advTranslation,'translation'], [advStroke,'stroke'], [advShadow,'shadow'], [advGlowColor,'glowColor'] ].forEach(function (p) { if (ae !== p[0] && /^#[0-9a-f]{6}$/i.test(String(st[p[1]] || ''))) p[0].value = st[p[1]]; });
+      if (ae !== advFont && st.fontFamily) advFont.value = st.fontFamily;
+      if (ae !== advGradient && st.gradientMode) advGradient.value = st.gradientMode;
+      if (ae !== advFrameCap && st.frameCap != null) advFrameCap.value = String(st.frameCap);
+      if (ae !== advEmptyMode && st.emptyMode) advEmptyMode.value = st.emptyMode;
+      advGlow.checked = !!st.glow; advScreenProtection.checked = !!st.screenProtection; advSwapLang.checked = !!st.swapLanguages; advFullscreenHide.checked = st.fullscreenHide !== false; advShowInstrumental.checked = st.showInstrumental !== false; advHideInstrumental.checked = !!st.hideInstrumental;
+      [ [advFontWeight,'fontWeight',600], [advFontSize,'fontSize',36], [advUnplayedAlpha,'unplayedAlpha',0.65], [advTransAlpha,'translationAlpha',0.65], [advTextAlpha,'textAlpha',1], [advBgAlpha,'backgroundAlpha',0], [advStrokeWidth,'strokeWidth',1], [advShadowBlur,'shadowBlur',6], [advLetterSpacing,'letterSpacing',0.02], [advLineGap,'lineGap',8] ].forEach(function (p) { var v = st[p[1]] != null ? Number(st[p[1]]) : p[2]; if (ae !== p[0].input) { p[0].input.value = v; p[0].val.textContent = p[0].fmt(v); } });
+      if (ae !== advInstrText) advInstrText.value = st.instrumentalText || '♪ 纯音乐，请欣赏';
+    }
+    dlV2RenderAdv({ settings: {} });
+
+    var dlV2LockRow = markItem(el('label', 'set-check'), '桌面歌词 v2 锁定 解锁 鼠标穿透 lock');
+    var dlV2LockChk = document.createElement('input'); dlV2LockChk.type = 'checkbox';
+    dlV2LockChk.onchange = function () { dlV2Cmd('set-lock', { locked: dlV2LockChk.checked }); };
+    dlV2LockRow.appendChild(dlV2LockChk); dlV2LockRow.appendChild(el('span', '', '锁定桌面歌词（鼠标穿透；在此取消勾选即可解锁）')); dlV2G.appendChild(dlV2LockRow);
+
+    var dlV2TopRow = markItem(el('label', 'set-check'), '桌面歌词 v2 置顶 always on top');
+    var dlV2TopChk = document.createElement('input'); dlV2TopChk.type = 'checkbox';
+    dlV2TopChk.onchange = function () { dlV2Cmd('set-always-on-top', { value: dlV2TopChk.checked }); };
+    dlV2TopRow.appendChild(dlV2TopChk); dlV2TopRow.appendChild(el('span', '', '置顶显示')); dlV2G.appendChild(dlV2TopRow);
+
+    var dlV2VerRow = markItem(el('div', 'set-hint'), '桌面歌词 v2 version'); dlV2G.appendChild(dlV2VerRow);
+    function dlV2Render(s) {
+      if (!s) return; dlV2.state = s;
+      var fsz = (s.settings && s.settings.fontSize) || 35; dlV2Px.textContent = fsz + ' px';
+      var mode = s.mode || 'classic';
+      for (var mk in dlV2ModeBtns) { var b = dlV2ModeBtns[mk]; var on = mk === mode; b.style.borderColor = on ? '#ffd23f' : 'rgba(255,255,255,.22)'; b.style.color = on ? '#ffd23f' : 'inherit'; }
+      var th = (s.settings && (s.settings.theme || s.settings.preset)) || 'annie-legacy';
+      if (dlV2PresetsLoaded && document.activeElement !== dlV2PresetSel && dlV2PresetSel.value !== th) { dlV2PresetSel.value = th; dlV2SyncPresetNote(); }
+      dlV2RefreshOffset();
+      dlV2TrChk.checked = !!(s.settings && s.settings.showTranslation); dlV2RoChk.checked = !!(s.settings && s.settings.showRomaji);
+      [dlV2HoverRow, dlV2PauseRow].forEach(function (p) {
+        var raw = s.settings && s.settings[p.key] != null ? Number(s.settings[p.key]) : p.defPct / 100;
+        if (!Number.isFinite(raw)) raw = p.defPct / 100;
+        var pct = Math.round(Math.max(0, Math.min(1, raw)) * 100);
+        if (document.activeElement !== p.input) { p.input.value = String(pct); p.val.textContent = pct + '%'; }
+      });
+      dlV2RenderAdv(s);
+      dlV2LockChk.checked = !!s.locked; dlV2TopChk.checked = !!s.alwaysOnTop;
+      dlV2VerRow.textContent = 'Lyric V2 版本：v' + (s.version || '?') + ' · 当前' + (s.enabled ? '显示' : '隐藏') + ' · 锁定' + (s.locked ? '开' : '关');
+    }
+    if (window.mine.lyricsV2State) window.mine.lyricsV2State().then(dlV2Render).catch(function () { });
+    if (window.mine.onLyricsV2State) window.mine.onLyricsV2State(dlV2Render);
 
     /* ================= V4.4：AM 界面（主题专属设置页） ================= */
     buildWallpaperSection(pgUiAm);
@@ -3190,7 +3352,7 @@
     // —— 诊断信息导出（Pro beat0.0.1：崩溃报障用） ——
     var diagRow = markItem(el('div', 'set-row'), '导出诊断信息 报障 日志 zip 崩溃');
     var diagLab = el('div'); diagLab.appendChild(el('div', '', '导出诊断信息'));
-    diagLab.appendChild(el('div', 'set-hint', '打包设备枚举/引擎日志/最近错误/设置快照为 zip，供报障使用'));
+    diagLab.appendChild(el('div', 'set-hint', '打包设备枚举/引擎日志/更新与取址错误(已脱敏)/快照与隔离摘要为 zip，供报障使用'));
     var diagBtn = el('button', 'btn-ghost', '导出 zip');
     diagBtn.onclick = function () {
       diagBtn.disabled = true;
@@ -3203,6 +3365,84 @@
     function currentThemeSafe() { try { return window.annieTheme ? annieTheme.current : null; } catch (e) { return null; } }
     diagRow.appendChild(diagLab); diagRow.appendChild(diagBtn);
     sFk.appendChild(diagRow);
+
+    /* —— P1-3：本地自动快照与恢复（store-backups 保留最近 5 份；恢复前自动留保护副本，恢复后自动重启） —— */
+    var snapRow = markItem(el('div', 'set-row'), '自动快照 恢复 回滚 备份历史 snapshot restore 历史版本');
+    var snapLab = el('div');
+    snapLab.appendChild(el('div', '', '自动快照与恢复'));
+    snapLab.appendChild(el('div', 'set-hint', '启动/升级及每 24 小时自动备份曲库数据（保留 5 份）；恢复前自动保护当前数据，恢复后自动重启'));
+    var snapWrap = el('div', 'set-ctrl');
+    var snapNowBtn = el('button', 'btn-ghost', '立即备份');
+    var snapListBtn = el('button', 'btn-ghost', '快照列表');
+    snapWrap.appendChild(snapNowBtn); snapWrap.appendChild(snapListBtn);
+    snapRow.appendChild(snapLab); snapRow.appendChild(snapWrap);
+    sFk.appendChild(snapRow);
+    var snapPanel = el('div', 'set-hc-card hidden');
+    sFk.appendChild(snapPanel);
+
+    function snapRenderList(list) {
+      snapPanel.innerHTML = '';
+      snapPanel.appendChild(el('div', 'set-hc-title', '本地自动快照（保留最近 5 份）'));
+      snapPanel.appendChild(el('div', 'set-hc-desc', '恢复会把歌单、收藏、设置等曲库数据回退到所选时间点；恢复前的当前数据会自动另存为 pre-restore 保护副本。'));
+      var box = el('div', 'set-hc-items');
+      box.style.maxHeight = 'none';
+      snapPanel.appendChild(box);
+      var status = el('div', 'set-hc-desc');
+      snapPanel.appendChild(status);
+      if (!list || !list.length) {
+        status.textContent = '暂无自动快照（可在启动/升级时自动生成，也可点击「立即备份」立即拍一张）。';
+        return;
+      }
+      list.forEach(function (s) {
+        var row = el('div', 'set-hc-item');
+        row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 0';
+        var left = el('div');
+        left.appendChild(el('div', 'set-hc-name', 'V' + (s.version || '?') + ' · ' + new Date(s.timeMs || s.mtimeMs || 0).toLocaleString()));
+        left.appendChild(el('div', 'set-hc-dir', bkFmtBytes(s.sizeBytes)));
+        var rBtn = el('button', 'btn-ghost', '恢复');
+        rBtn.onclick = function () {
+          var label = 'V' + (s.version || '?') + ' · ' + new Date(s.timeMs || s.mtimeMs || 0).toLocaleString();
+          if (!confirm('确定从该快照恢复曲库数据吗？\n\n快照：' + label + '\n\n恢复前会自动把当前数据另存为 pre-restore 保护副本，恢复完成后安妮将自动重启。')) return;
+          rBtn.disabled = true; rBtn.textContent = '恢复中…';
+          status.textContent = '正在恢复并准备重启…';
+          Promise.resolve(window.mine.snapshotsRestore ? window.mine.snapshotsRestore(s.name) : null).then(function (r) {
+            if (r && r.ok) { status.textContent = '已恢复快照，正在自动重启…'; return; }
+            rBtn.disabled = false; rBtn.textContent = '恢复';
+            status.textContent = '恢复失败：' + ((r && r.reason) || '未知原因');
+          }).catch(function (err) {
+            rBtn.disabled = false; rBtn.textContent = '恢复';
+            status.textContent = '恢复失败：' + (err && err.message || err);
+          });
+        };
+        row.appendChild(left); row.appendChild(rBtn);
+        box.appendChild(row);
+      });
+      status.textContent = '共 ' + list.length + ' 份可恢复快照';
+    }
+    function snapRefresh(expand) {
+      if (expand) snapPanel.classList.remove('hidden');
+      return Promise.resolve(window.mine.snapshotsList ? window.mine.snapshotsList() : null).then(function (r) {
+        if (r && r.ok) snapRenderList(r.snapshots || []);
+        else if (r) { snapPanel.classList.remove('hidden'); snapPanel.innerHTML = ''; snapPanel.appendChild(el('div', 'set-hc-desc', '读取快照失败：' + (r.reason || '未知原因'))); }
+      }).catch(function () { });
+    }
+    snapListBtn.onclick = function () {
+      if (!snapPanel.classList.contains('hidden')) { snapPanel.classList.add('hidden'); return; }
+      snapRefresh(true);
+    };
+    snapNowBtn.onclick = function () {
+      snapNowBtn.disabled = true; snapNowBtn.textContent = '备份中…';
+      Promise.resolve(window.mine.snapshotsBackupNow ? window.mine.snapshotsBackupNow() : null).then(function (r) {
+        if (r && r.ok) { snapRenderList(r.snapshots || []); snapPanel.classList.remove('hidden'); }
+        else {
+          snapPanel.classList.remove('hidden'); snapPanel.innerHTML = '';
+          snapPanel.appendChild(el('div', 'set-hc-desc', '备份未完成：' + ((r && r.reason) || '请确认当前曲库数据可正常读取')));
+        }
+      }).catch(function (e) {
+        snapPanel.classList.remove('hidden'); snapPanel.innerHTML = '';
+        snapPanel.appendChild(el('div', 'set-hc-desc', '备份失败：' + (e && e.message || e)));
+      }).finally(function () { snapNowBtn.disabled = false; snapNowBtn.textContent = '立即备份'; });
+    };
 
     // —— 复制诊断摘要（V3.5.17：轻量报障——不用导 zip，群里直接粘贴） ——
     var sumRow = markItem(el('div', 'set-row'), '复制诊断摘要 系统信息 一键复制 报障');
