@@ -4438,18 +4438,26 @@ renderView();
   /* V5.2：鼠标侧键（XButton1/XButton2 → DOM button 3/4）返回/前进；
      Windows 上 Electron 平时把它们作为 app-command 发给主进程，由 preload 的 onNavCmd 转回来。 */
   try {
+    var _isAmNavActive = function () {
+      try { if (window.annieTheme && window.annieTheme.current) return window.annieTheme.current === 'am'; } catch (eT) { }
+      return document.documentElement.getAttribute('data-theme') === 'am';
+    };
     document.addEventListener('mousedown', function (e) {
-      if (e.button === 3 || e.button === 4) e.preventDefault();
-    }, true);
-    document.addEventListener('mouseup', function (e) {
-      if (e.button === 3) { if (AM.navBack && AM.navBack()) { e.preventDefault(); e.stopPropagation(); } }
-      else if (e.button === 4) { if (AM.navForward && AM.navForward()) { e.preventDefault(); e.stopPropagation(); } }
+      if ((e.button === 3 || e.button === 4) && _isAmNavActive()) e.preventDefault();
     }, true);
     if (window.mine && typeof window.mine.onNavCmd === 'function') {
+      /* 主进程 app-command 已 preventDefault，单走 onNavCmd 避免与 DOM mouseup 双触发连退两级 */
       window.mine.onNavCmd(function (dir) {
+        if (!_isAmNavActive()) return;
         if (dir === 'forward') { if (AM.navForward) AM.navForward(); }
         else if (AM.navBack) AM.navBack();
       });
+    } else {
+      document.addEventListener('mouseup', function (e) {
+        if (!_isAmNavActive()) return;
+        if (e.button === 3) { if (AM.navBack && AM.navBack()) { e.preventDefault(); e.stopPropagation(); } }
+        else if (e.button === 4) { if (AM.navForward && AM.navForward()) { e.preventDefault(); e.stopPropagation(); } }
+      }, true);
     }
   } catch (e0) { }
   AM.renderSidebar = renderSidebar;
