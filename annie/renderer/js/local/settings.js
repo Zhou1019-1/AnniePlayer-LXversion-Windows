@@ -617,17 +617,154 @@
     var sHk = section(pgGeneral, '全局快捷键');
     var hkRow = markItem(el('label', 'set-check'), '全局快捷键 媒体键 后台播放 global hotkey media keys');
     var hkInput = document.createElement('input');
-    hkInput.type = 'checkbox';
+    hkInput.type = 'checkbox'; hkInput.id = 'hk-master-toggle';
     hkRow.appendChild(hkInput);
     hkRow.appendChild(el('span', '', '启用全局快捷键（软件在后台/最小化时也能控制播放）'));
     sHk.appendChild(hkRow);
-    sHk.appendChild(el('div', 'set-hint', '播放/暂停 Ctrl+Alt+Space · 上一首/下一首 Ctrl+Alt+←/→ · 音量 Ctrl+Alt+↑/↓；支持键盘媒体键。任务栏图标悬停也有播放控制按钮。'));
-    if (window.mine.hotkeysGet) {
-      window.mine.hotkeysGet().then(function (on) { hkInput.checked = !!on; }).catch(function () { });
+    /* ---------- V5.2.3：全局快捷键可视化自定义（录制/冲突检测/占用提示/恢复默认） ---------- */
+    (function buildHotkeyEditor() {
+      var hkState = null;
+      var hkTip = el('div', 'set-hint', '点击右侧键位按钮后按下新组合（Esc 取消、Backspace/Delete 清空）。字母/数字/方向键需搭配 Ctrl 或 Alt（仅 Shift 不算，防打字误触）；F1–F24 与媒体键可单键使用。');
+      var barRow = el('div'); barRow.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:10px;margin:6px 0;flex-wrap:wrap';
+      var hkMsg = el('span', 'set-val hk-msg', ''); hkMsg.style.cssText = 'font-size:12px;flex:1 1 240px;min-width:180px';
+      var btnResetHk = el('button', 'btn-ghost', '恢复默认快捷键');
+      barRow.appendChild(hkMsg); barRow.appendChild(btnResetHk);
+      var listWrap = el('div');
+      sHk.appendChild(hkTip); sHk.appendChild(barRow); sHk.appendChild(listWrap);
+
+      function hkFeedback(text, kind) {
+        hkMsg.textContent = text || '';
+        hkMsg.style.color = kind === 'err' ? '#ff6b6b' : (kind === 'ok' ? '#3ddc97' : 'var(--am-text-2, rgba(160,170,190,.9))');
+      }
+      function fmtAcc(acc) {
+        if (!acc) return '未绑定';
+        if (acc === 'MediaPlayPause') return '⏯ 媒体播放键';
+        if (acc === 'MediaNextTrack') return '⏭ 媒体下一曲';
+        if (acc === 'MediaPreviousTrack') return '⏮ 媒体上一曲';
+        if (acc === 'MediaStop') return '⏹ 媒体停止';
+        return acc;
+      }
+      var stopActiveRec = null;
+      function cancelActiveRec(silent, keepLabel) {
+        if (stopActiveRec) { var f = stopActiveRec; stopActiveRec = null; f(!!silent, !!keepLabel); }
+      }
+      function evToAccCandidate(e) {
+        var key = e.key || '';
+        if (['Control', 'Shift', 'Alt', 'Meta', 'AltGraph', 'CapsLock'].indexOf(key) >= 0) return '';
+        if (key === 'Escape' && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) return '__ESC__';
+        if ((key === 'Backspace' || key === 'Delete') && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) return '__CLEAR__';
+        var mods = [];
+        if (e.ctrlKey) mods.push('Ctrl');
+        if (e.altKey) mods.push('Alt');
+        if (e.shiftKey) mods.push('Shift');
+        if (e.metaKey) mods.push('Super');
+        var main = null;
+        if (key === 'MediaPlayPause') main = 'MediaPlayPause';
+        else if (key === 'MediaTrackNext') main = 'MediaNextTrack';
+        else if (key === 'MediaTrackPrevious') main = 'MediaPreviousTrack';
+        else if (key === 'MediaStop') main = 'MediaStop';
+        else if (key === ' ' || key === 'Spacebar') main = 'Space';
+        else if (key === 'ArrowUp') main = 'Up';
+        else if (key === 'ArrowDown') main = 'Down';
+        else if (key === 'ArrowLeft') main = 'Left';
+        else if (key === 'ArrowRight') main = 'Right';
+        else if (/^F\d{1,2}$/.test(key)) main = key;
+        else if (key.length === 1) main = key.toUpperCase();
+        else main = key; // 交给主进程 parseAccelerator 校验并给中文原因
+        return mods.concat([main]).join('+');
+      }
+      function startRec(btn, actionId, slotIdx) {
+        cancelActiveRec(true);
+        var done = false;
+        function cleanup(silent, keepLabel) {
+          if (done) return; done = true;
+          window.removeEventListener('keydown', onKey, true);
+          window.removeEventListener('blur', onBlur, true);
+          btn.style.borderColor = ''; btn.style.background = '';
+          if (silent && !keepLabel) btn.textContent = fmtAcc(currentSlotAcc(actionId, slotIdx));
+        }
+        stopActiveRec = cleanup;
+        function currentSlotAcc(aid, si) {
+          if (!hkState || !hkState.bindings || !hkState.bindings[aid]) return '';
+          return hkState.bindings[aid][si] || '';
+        }
+        btn.style.borderColor = 'var(--am-accent, #fa2d55)'; btn.style.background = 'rgba(250,45,85,.14)';
+        btn.textContent = '按下快捷键…';
+        try { btn.focus(); } catch (eF) { }
+        function onBlur() { cancelActiveRec(true); }
+        function onKey(e) {
+          e.preventDefault(); e.stopPropagation();
+          var cand = evToAccCandidate(e);
+          if (cand === '') { // 纯修饰键按住期间实时预览
+            var pre = []; if (e.ctrlKey) pre.push('Ctrl'); if (e.altKey) pre.push('Alt'); if (e.shiftKey) pre.push('Shift'); if (e.metaKey) pre.push('Super');
+            btn.textContent = pre.length ? pre.join('+') + '+…' : '按下快捷键…';
+            return;
+          }
+          cancelActiveRec(true, cand !== '__ESC__');
+          if (cand === '__ESC__') { btn.textContent = fmtAcc(currentSlotAcc(actionId, slotIdx)); hkFeedback('已取消本次改键', ''); return; }
+          var nextAcc = cand === '__CLEAR__' ? '' : cand;
+          btn.textContent = nextAcc ? nextAcc : '未绑定';
+          hkFeedback('正在保存快捷键…', '');
+          window.mine.hotkeysSetBinding(actionId, slotIdx, nextAcc).then(function (r) {
+            if (!r || !r.ok) { hkFeedback((r && r.error) || '快捷键保存失败', 'err'); loadState(); return; }
+            hkState = r.state; hkInput.checked = !!hkState.enabled;
+            renderList();
+            if (nextAcc && hkState.failed.indexOf(nextAcc) >= 0) hkFeedback('已保存，但 ' + nextAcc + ' 当前被系统或其他软件占用（见下方标红项）', 'err');
+            else hkFeedback(nextAcc === '' ? '已清空该快捷键槽位' : ('快捷键已更新：' + fmtAcc(nextAcc)), 'ok');
+          }).catch(function (err) { hkFeedback('设置失败：' + String(err), 'err'); loadState(); });
+        }
+        window.addEventListener('keydown', onKey, true);
+        window.addEventListener('blur', onBlur, true);
+      }
+      function renderList() {
+        if (!hkState) return;
+        cancelActiveRec(true);
+        listWrap.innerHTML = '';
+        if (!hkState.enabled) hkFeedback('总开关当前关闭，修改后的绑定已保存，将在重新启用后生效。', '');
+        else if (hkState.failed && hkState.failed.length) hkFeedback('有 ' + hkState.failed.length + ' 个快捷键注册失败（已被其他软件或系统占用，见下方标红）：' + hkState.failed.join('、'), 'err');
+        (hkState.actions || []).forEach(function (act) {
+          var row = markItem(el('div', 'set-row'), '快捷键 ' + act.label + ' hotkey ' + act.id);
+          row.dataset.hkAction = act.id;
+          row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap';
+          var lab = el('div'); lab.appendChild(el('div', '', act.label));
+          if (act.hint) { var h = el('div', 'set-hint', act.hint); h.style.fontSize = '11px'; lab.appendChild(h); }
+          var ctl = el('div'); ctl.style.cssText = 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end';
+          var slots = (hkState.bindings && hkState.bindings[act.id]) || ['', ''];
+          for (var s = 0; s < 2; s++) {
+            (function (slotIdx) {
+              var acc = slots[slotIdx] || '';
+              var isFailed = !!acc && hkState.failed && hkState.failed.indexOf(acc) >= 0;
+              var b = el('button', 'btn-ghost', fmtAcc(acc) + (isFailed ? '（被占用）' : ''));
+              b.dataset.hkSlot = String(slotIdx);
+              b.style.cssText = 'min-width:148px;font-family:Consolas,"Microsoft YaHei UI",monospace;font-size:12px' + (isFailed ? ';border-color:#ff5a5a;color:#ff7b7b' : '');
+              b.title = acc ? (acc + '（点击修改，退格清空）') : '点击后按下新快捷键（Esc 取消，退格清空）';
+              b.onclick = function (ev) { ev.preventDefault(); startRec(b, act.id, slotIdx); };
+              ctl.appendChild(b);
+            })(s);
+          }
+          row.appendChild(lab); row.appendChild(ctl); listWrap.appendChild(row);
+        });
+      }
+      function loadState() {
+        if (!window.mine || !window.mine.hotkeysGetState) return;
+        window.mine.hotkeysGetState().then(function (st) { hkState = st; hkInput.checked = !!st.enabled; renderList(); }).catch(function () { });
+      }
       hkInput.onchange = function () {
-        window.mine.hotkeysSetEnabled(hkInput.checked).catch(function () { });
+        if (!window.mine.hotkeysSetEnabled) return;
+        cancelActiveRec(true);
+        window.mine.hotkeysSetEnabled(hkInput.checked).then(function (on) { hkInput.checked = !!on; loadState(); }).catch(function () { loadState(); });
       };
-    } else hkInput.disabled = true;
+      btnResetHk.onclick = function () {
+        if (!window.mine.hotkeysReset) return;
+        cancelActiveRec(true);
+        window.mine.hotkeysReset().then(function (st) { hkState = st; renderList(); hkFeedback('已恢复默认快捷键', 'ok'); }).catch(function () { });
+      };
+      loadState();
+      if (window.mine.hotkeysGet) {
+        window.mine.hotkeysGet().then(function (on) { hkInput.checked = !!on; }).catch(function () { });
+      } else hkInput.disabled = true;
+      onOpenHooks.push(function () { cancelActiveRec(true); loadState(); });
+    })();
 
     // —— V4.3.12：局域网手机遥控（脑暴 9.1） ——
     var sRm = section(pgGeneral, '手机遥控');

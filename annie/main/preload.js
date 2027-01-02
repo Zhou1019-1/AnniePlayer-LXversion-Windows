@@ -13,6 +13,9 @@ contextBridge.exposeInMainWorld('mine', {
   // V3.5.8：全局快捷键 / 播放状态上报（任务栏缩略图）
   hotkeysGet: () => ipcRenderer.invoke('hotkeys:get'),
   hotkeysSetEnabled: (on) => ipcRenderer.invoke('hotkeys:setEnabled', on),
+  hotkeysGetState: () => ipcRenderer.invoke('hotkeys:getState'),
+  hotkeysSetBinding: (action, slot, acc) => ipcRenderer.invoke('hotkeys:setBinding', { action, slot, acc }),
+  hotkeysReset: () => ipcRenderer.invoke('hotkeys:reset'),
   playState: (s) => ipcRenderer.send('player:state', s),
   playerProgress: (p) => ipcRenderer.send('player:progress', p), // V3.5.18：任务栏进度条
   smtcUpdate: (o) => ipcRenderer.send('smtc:update', o), // V4.4.7：系统媒体会话（SMTC）元数据

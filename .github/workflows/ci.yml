@@ -35,6 +35,9 @@ jobs:
       - name: 外观分享包 (.annietheme) 纯逻辑与 IPC 测试
         run: node scripts/theme-pack-test.js
 
+      - name: 全局快捷键自定义纯逻辑测试
+        run: node scripts/global-hotkeys-test.js
+
       - name: 诊断包扩展与快照恢复测试
         run: node scripts/p1-diag-snapshot-test.js
 

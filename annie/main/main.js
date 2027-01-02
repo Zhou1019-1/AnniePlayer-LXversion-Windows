@@ -452,22 +452,16 @@ function sendPlayerAction(action) { try { mainWindow?.webContents.send('tray:act
 // SVLX 托盘（src/main.js）复用此通道发播控动作
 global.__svlxPlayerAction = sendPlayerAction;
 
-// ---------- V3.5.8：全局快捷键（媒体键 + Ctrl+Alt 组合；store.globalHotkeys=false 关闭） ----------
-const HOTKEY_MAP = [
-  ['MediaPlayPause', 'toggle'], ['MediaNextTrack', 'next'], ['MediaPreviousTrack', 'prev'],
-  ['Ctrl+Alt+Space', 'toggle'], ['Ctrl+Alt+Right', 'next'], ['Ctrl+Alt+Left', 'prev'],
-  ['Ctrl+Alt+Up', 'volup'], ['Ctrl+Alt+Down', 'voldn'],
-];
-let hotkeysOn = false;
-function applyGlobalHotkeys() {
-  try { globalShortcut.unregisterAll(); } catch { }
-  hotkeysOn = false;
-  if (loadStore().globalHotkeys === false) return;
-  for (const [acc, act] of HOTKEY_MAP) {
-    try { globalShortcut.register(acc, () => sendPlayerAction(act)); } catch { } // 被占用就跳过，不影响其他键
+// ---------- V3.5.8 / V5.2.3：全局快捷键（store.globalHotkeys 总开关 + store.globalHotkeyMap 可自定义绑定；占用失败可上报） ----------
+let _hkManager = null;
+function hkManager() {
+  if (!_hkManager) {
+    const { createGlobalHotkeyManager } = require('./global-hotkeys.cjs');
+    _hkManager = createGlobalHotkeyManager({ globalShortcut, sendAction: (act) => sendPlayerAction(act), loadStore, saveStore });
   }
-  hotkeysOn = true;
+  return _hkManager;
 }
+function applyGlobalHotkeys() { try { hkManager().apply(); } catch { } }
 app.on('will-quit', () => { try { globalShortcut.unregisterAll(); } catch { } });
 
 // ---------- 系统托盘（Pro beat0.0.1：含迷你模式 / 桌面歌词入口） ----------
@@ -576,13 +570,12 @@ function registerIpc() {
     mainWindow.setFullScreen(!!v);
   });
 
-  // V3.5.8：全局快捷键开关（持久化在 store.globalHotkeys，默认开）
+  // V3.5.8 / V5.2.3：全局快捷键开关与自定义绑定（持久化在 store.globalHotkeys / globalHotkeyMap，默认开）
   ipcMain.handle('hotkeys:get', () => loadStore().globalHotkeys !== false);
-  ipcMain.handle('hotkeys:setEnabled', (_e, on) => {
-    saveStore({ globalHotkeys: !!on });
-    applyGlobalHotkeys();
-    return hotkeysOn;
-  });
+  ipcMain.handle('hotkeys:setEnabled', (_e, on) => hkManager().setEnabled(!!on).hotkeysOn);
+  ipcMain.handle('hotkeys:getState', () => hkManager().getState());
+  ipcMain.handle('hotkeys:setBinding', (_e, m) => (m ? hkManager().setBinding(m.action, m.slot, m.acc) : { ok: false, error: '参数为空' }));
+  ipcMain.handle('hotkeys:reset', () => hkManager().resetDefaults());
   // 渲染侧上报播放状态 → 窗口标题 + 托盘提示
   ipcMain.on('player:state', (_e, s) => {
     const st = { playing: !!(s && s.playing), title: String((s && s.title) || '').slice(0, 80) };

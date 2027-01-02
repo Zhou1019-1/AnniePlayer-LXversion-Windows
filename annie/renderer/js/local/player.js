@@ -1912,6 +1912,16 @@ $('#btn-max').onclick = () => window.mine.winMax();
 $('#btn-close').onclick = () => window.mine.winClose();
 
 /* ---------------- 快捷键（粒子舞台/AM 主题；FB2K 激活时由 fb2k.js 自管，此处让位避免双击/双seek） ---------------- */
+// V5.2.3：暴露全局快捷键「快进/快退 5 秒」动作入口（复用 seekPending 保护，全主题可用）
+window.annieSeekBy = function (delta) {
+  if (!state.currentPath) return;
+  const target = (state.currentCue ? state.currentCue.start : 0) + Math.max(0, state.position + delta);
+  state.seekPending = true;
+  state.seekTarget = state.currentCue ? target - state.currentCue.start : target;
+  clearTimeout(state.seekTimer);
+  state.seekTimer = setTimeout(() => { state.seekPending = false; }, 10000);
+  window.mine.engine('seek', { seconds: target }, 30000).catch(() => { state.seekPending = false; clearTimeout(state.seekTimer); });
+};
 window.addEventListener('keydown', (e) => {
   // V4.4：补 TEXTAREA / contenteditable / IME 组词排除——旧实现只排除 INPUT/SELECT，
   // AM 歌单行内重命名（contenteditable DIV）敲空格触发播放暂停、方向键变 seek
@@ -1922,14 +1932,7 @@ window.addEventListener('keydown', (e) => {
   // V1.1.5：方向键 seek 复用 seekPending 保护——旧实现直接发 seek 无保护，
   // 引擎 seek 期间旧 position 事件把进度条拉回（乱跳）
   else if (e.code === 'ArrowRight' || e.code === 'ArrowLeft') {
-    const delta = e.code === 'ArrowRight' ? 5 : -5;
-    if (!state.currentPath) return;
-    const target = (state.currentCue ? state.currentCue.start : 0) + Math.max(0, state.position + delta);
-    state.seekPending = true;
-    state.seekTarget = state.currentCue ? target - state.currentCue.start : target;
-    clearTimeout(state.seekTimer);
-    state.seekTimer = setTimeout(() => { state.seekPending = false; }, 10000);
-    window.mine.engine('seek', { seconds: target }, 30000).catch(() => { state.seekPending = false; clearTimeout(state.seekTimer); });
+    window.annieSeekBy(e.code === 'ArrowRight' ? 5 : -5);
   }
   else if (e.code === 'ArrowUp') { e.preventDefault(); $('#volume').value = Math.min(100, +$('#volume').value + 5); $('#volume').oninput({ target: $('#volume') }); }
   else if (e.code === 'ArrowDown') { e.preventDefault(); $('#volume').value = Math.max(0, +$('#volume').value - 5); $('#volume').oninput({ target: $('#volume') }); }

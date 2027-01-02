@@ -610,6 +610,35 @@
     }
     else if (action === 'mini') toggleMini();
     else if (action === 'dlyrics') toggleDlyrics();
+    else if (action === 'mute') {
+      const v = $('#volume'); if (!v) return;
+      const cur = Math.max(0, Math.min(100, +v.value || 0));
+      if (cur > 0) { window.__annieHkMuteMem = cur; v.value = 0; }
+      else v.value = window.__annieHkMuteMem || 50;
+      if (v.oninput) v.oninput({ target: v });
+    }
+    else if (action === 'seekBack' || action === 'seekForward') {
+      if (typeof window.annieSeekBy === 'function') window.annieSeekBy(action === 'seekForward' ? 5 : -5);
+    }
+    else if (action === 'favorite') {
+      try {
+        if (!state.currentPath) { if (typeof proToast === 'function') proToast('当前没有正在播放的本地曲目'); return; }
+        if (state.currentStream) { if (typeof proToast === 'function') proToast('在线曲目请在顶栏点红心选择平台歌单收藏'); return; }
+        const willFav = !(state.favorites && state.favorites.has(state.currentPath));
+        toggleFavorite(state.currentPath).then(() => { if (typeof proToast === 'function') proToast(willFav ? '已加入喜爱歌曲' : '已取消喜爱'); }).catch(() => { });
+      } catch (eFav) { }
+    }
+    else if (action === 'lockLyrics') {
+      if (!window.mine.lyricsV2State || !window.mine.lyricsV2Command) return;
+      window.mine.lyricsV2State().then(s => window.mine.lyricsV2Command('set-lock', { locked: !(s && s.locked) })).catch(() => { });
+    }
+    else if (action === 'immersion') {
+      try {
+        const AM = window.__annieAMInternal;
+        if (window.annieTheme && window.annieTheme.current === 'am' && AM && AM.toggleImmersive) AM.toggleImmersive();
+        else if (typeof proToast === 'function') proToast('沉浸模式快捷键在 AM 界面下生效');
+      } catch (eIm) { }
+    }
   });
 
   // V4.4：迷你模式下 ✕ 收进托盘时主进程已静默还原主窗口形态，渲染层同步拆掉迷你栏
