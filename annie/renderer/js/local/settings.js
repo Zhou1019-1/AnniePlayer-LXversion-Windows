@@ -27,6 +27,8 @@
     amSongGroup: false,     // 歌曲列表按专辑分组（连续块；默认平铺）——分组表头依赖此开关
     amFavSort: 'az',        // V4.3.22：AM 喜爱歌曲视图排序（选项同歌曲视图）
     amAlbumSort: 'az',      // V4.3.22：AM 专辑视图排序 az|azArtist|countDesc|countAsc
+    amArtistSort: 'az',     // V5.2：AM 艺术家视图排序 az|countDesc|countAsc
+    amArtistDetailSort: 'album', // V5.2：AM 艺术家详情页曲目排序 album(按专辑顺序)|az|name|durDesc|durAsc
     amAlbumDetailSort: 'release', // V4.4.3：AM 专辑详情页曲目排序 release(按发布碟号/曲目号)|az|azArtist|name|durDesc|durAsc
     amPlSort: 'default',      // V4.4.6：AM 播放列表排序 default(原始顺序)|azArtist(演唱者 A–Z)
     amSplSort: 'default',     // V4.4.6：AM 在线歌单/收藏歌单详情排序 default(平台原始顺序)|azArtist(演唱者 A–Z)

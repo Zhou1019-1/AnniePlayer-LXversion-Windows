@@ -18,6 +18,8 @@ contextBridge.exposeInMainWorld('mine', {
   smtcUpdate: (o) => ipcRenderer.send('smtc:update', o), // V4.4.7：系统媒体会话（SMTC）元数据
   winDragBy: (d) => ipcRenderer.send('win:dragBy', d), // V4.4.7：手动拖窗口（顶栏胶囊长按）
   onSmtcButton: (cb) => ipcRenderer.on('smtc:button', (_e, t2) => cb(t2)), // 媒体键 / 浮层按钮
+  // V5.2：鼠标侧键（XButton1/2）在 Windows 上走 app-command 主进程事件 → 转发给渲染层导航
+  onNavCmd: (cb) => ipcRenderer.on('annie:nav', (_e, dir) => cb(dir)),
 
   // 曲库
   pickFolder: () => ipcRenderer.invoke('lib:pickFolder'),
