@@ -880,7 +880,13 @@
 - **隔离真机实测 13 项全绿**（走真实 `proUi` 350ms 推送链路）：默认分行不变；设置页真实勾选 `advInlineSec` 立即同步主进程且滑条存在；classic/multi/single 三模式内联都在右侧并排（基线纵向重叠 >60%，字号比约 0.62，原文逐字 fill 保留）；classic 预览行内联隐藏；`inlineScale` 0.62→0.9 内联字号 21.08→30.6px 实时放大；`swapLanguages` 与内联同开主副正确对调；超长中文+英文译文内联超宽自动缩小不越窗；single 模式原文+译文+罗马音双内联边界 `left:1, right:796, winW:797` 完整在窗内；隔离 `userData` 落盘断言通过，真实 `library.json` mtime/size 未变，`src/main.js` 字节还原，进程清零。预览截图在本地 `_workspace/lyric-v2-inline-preview/`（4 张，exclude 忽略）。
 - **测试经验（重要）**：`proUi.js` L122 `syncDlyrFromV2` 监听 `lyrics-v2:state`，只要主进程 V2 `enabled && visible` 就会自动把 `proUi` 的 `dlyrOn` 置 true，其 350ms 定时器会推送真实队列歌词——在空库隔离环境直接手动 `window.mine.dlyricsLine(...)` 注入测试歌词会在 350ms 内被空歌词覆盖成「歌词加载中…」。正确测试姿势：往 `window.__annieStreamLrcByPath` / `__annieStreamLxByPath` / `__annieStreamTlyByPath` / `__annieStreamRlyByPath` 写入测试 key（如 `test-inline://...`）并设 `window.state.currentPath = key`（同时摆好 `state.queue`），让 `proUi` 原生读取四轨歌词推送，不走 `lyrTryOnlineWord` 无网络请求；需要固定进度截图时在主窗口临时定义 `window.annieLyrOff = { pos: (p,s) => s + 固定秒数, ... }`（`lyrOffset.js` 在主窗口默认未挂载，`proUi` 对 `window.annieLyrOff` 有判空回退）。另外连 CDP 后主页面不能只看 `window.mine`（preload 在页面脚本执行前就注入），须等 `document.readyState==='complete' && window.state` 再操作。
 
-## 十、V5.2.3 迭代（本地开发中，逐项合入）✅已验证
+## 二十二、V5.2.3（PR #34 + 方向 A + 三大新功能）已正式发版 ✅
+
+### V5.2.3 发版核验记录（2027-01-02）✅
+- 版本 `5.2.3`；本地完整 commit 链：`1b4c2f4`（方向 A）→ `801b2d8`（merge PR #34）+ `3e30664`（侧键审查修正）→ `ee9186f`（功能 A）→ `2b1880e`（功能 B）→ `d9b497d`（功能 C）→ 发版 commit **`832c56d`**；annotated tag `v5.2.3` 打在 `832c56d`，**tag 永不移动**（后续知识库 docs 提交只推 main）。
+- 本地包：`setupEXE/annie-player-svlx-setup-5.2.3.exe`（**405,297,827 B**），`engine/publish/AnnieEngine.exe` **72,617,586 B** 自包含单文件 PASS；打包态 `win-unpacked/AnniePlayerSVLX.exe` 用自带 `portable/` 便携目录做隔离实测通过（版本 5.2.3、V2 0.1.32、13 个快捷键动作、A/B/快捷键/外观分享 UI 全可用，测后删除临时 `portable` 目录——**打包态隔离测试小技巧：exe 同级建 `portable` 文件夹即走便携模式，不用改 `src/main.js`**）。
+- 云端：`ci` run `53235094265`（纯 Node 无 `npm ci` 含新增 3 个测试脚本）**success**；`release` run **`53235126789`** 耗时 **4m31s 全绿 success**（自包含校验/冒烟/音频/无损/沙箱门禁全过）。
+- GitHub Release `v5.2.3`：非 draft 非 prerelease，`/releases/latest` 已指向 `v5.2.3`；4 资产 uploaded：`annie-player-svlx-setup-5.2.3.exe`（**407,586,800 B**，与 `latest.yml` `size: 407586800` 及 `version: 5.2.3` 一致）+ `V5.2.3-setup.exe`（同大小）+ blockmap（422,757 B）+ `latest.yml`；Release 正文首段为祝君佳与秋野奈致谢。PR #34 被 GitHub 自动标记 **`MERGED`**（`2027-01-02T02:20:43Z`）。
 
 ### PR #34（秋野奈 AM 增强）审查合入记录（merge `801b2d8` + 修正 `3e30664`）✅已验证
 - 内容：AM 侧栏「艺术家」视图（`artistNames` 按 `/／;；` 与 `feat./ft.` 拆多歌手，不拆 `、`/`×`/`&`/`with`；合唱曲归入每位歌手名下；`amArtistSort`/`amArtistDetailSort`）、演唱者 A–Z 内按专辑聚合排序、各资料库视图头部右侧「▶ 播放」按钮（按播放模式起播，随机模式随机挑一首）、`metaCache` 落盘补存 `track/disc/albumArtist`（老缓存 `track === undefined` 视为未命中重读一次，写回 `m.track || ''` 后永久命中缓存不反复重读）、格式胶囊切歌先用标签格式立即显示+动画中丢失重试、静默续播本地严格串行（增益0→等 play→pause→恢复音量，传 `pos` 非 0）、队列拖拽/移除保持滚动位置、顶栏/行内 ♥ 同步、视图历史与双击侧栏回顶、音量图标滚轮 ±5、鼠标侧键导航。
@@ -904,7 +910,7 @@
   - 隔离真机 **11 项全绿**（点击真实设置面板按钮 + 主进程 `--inspect=port` 桥接管原生 `dialog.showSaveDialog/showOpenDialog`）：自定义取色器改色即时生效、导出文件四层参数齐全且无图片/路径、改成 profile B 后导入恢复 profile A（palette/DOM/CSS 变量/vinyl/AM 歌词/V2 全部精确恢复）、隔离 `library.json` `ui` 段落盘持久化、外部朋友包局部合并与 `fontFamily` 注入拦截。截图 `_workspace/theme-pack-smoke/`。
   - **真机测试基建新经验**：① Electron 主进程加 `--inspect=端口` 可开 Node inspector WebSocket（`/json/list` 取 `webSocketDebuggerUrl`），但默认 `Runtime.evaluate` 上下文里**没有局部 `require`**——需临时在 `src/main.js` 测试补丁里挂 `globalThis.__previewElectron = require('electron')` 供接管 `dialog` 原生弹窗，测完字节还原 `src/main.js`；② `settings.js` `save()` 防抖 **350ms** + 主进程 `saveStore` 写盘防抖 **1500ms**（`main.js` `flushStore`），验证 `library.json` 落盘**必须轮询读取**（最长约 1.85s+，固定 sleep 1.3s 必读到旧值）；③ Node inspector 的 `Runtime.evaluate` 中块级 `{}` 内 `const` 声明跨多次 eval 不共享，每次 eval 要用 `globalThis` 或当次自包含声明。
 
-### 全局快捷键可视化自定义（功能 B，本地已验证）✅已验证
+### 全局快捷键可视化自定义（功能 B）✅已验证
 - **纯模块 `annie/main/global-hotkeys.cjs`**（顶层零 electron require，CI 可测）：
   - `HK_ACTIONS` 共 **12 个动作**（`toggle/next/prev/volup/voldn` 保留原 5 动作，`mute/seekBack/seekForward/favorite/dlyrics/lockLyrics/immersion` 扩充 7 动作——原 `dlyrics` 在旧代码 `proUi` 分支支持但旧 `HOTKEY_MAP` 未配默认键）。`DEFAULT_HK_MAP` 为 `{actionId: [slot0, slot1]}` 两槽数组，默认拍平集合**与原 `HOTKEY_MAP` 8 键完全等价**（单测硬断言）。持久化在 `store.globalHotkeyMap`，总开关仍用原 `store.globalHotkeys`（默认开）。
   - `parseAccelerator` 规范化修饰键（固定 `MOD_ORDER`）与主键大小写；别名兼容 `MediaTrackNext/MediaTrackPrevious`。**防打字误触铁律**：媒体键和 `F1–F24` 可裸按，其他键（字母/数字/空格/方向键/标点）**必须含 `Ctrl/CommandOrControl/Alt/AltGr/Super` 之一（仅 `Shift` 不算）**；主键唯一且修饰键必须在主键前。
