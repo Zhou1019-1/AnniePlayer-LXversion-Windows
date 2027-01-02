@@ -1779,6 +1779,8 @@ function amModeSvg(id) {
       paintVinylTexture();
     }
   }
+  AM.applyVinylStyle = applyVinylStyle; // 外观分享包导入后即时重刷彩胶外观
+  AM.persistVinylCfg = persistVinylCfg;
   function buildVinylSetPop() {
     var pop = el('div', 'am-pop am-lyrset-pop');
     pop.appendChild(el('div', 'am-pop-h', '彩胶外观'));

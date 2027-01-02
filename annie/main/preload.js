@@ -282,6 +282,8 @@ contextBridge.exposeInMainWorld('mine', {
   lyricsV2State: () => ipcRenderer.invoke('lyrics-v2:get-state'),
   lyricsV2Command: (cmd, payload) => ipcRenderer.invoke('lyrics-v2:command', { cmd, payload: payload || {} }),
   lyricsV2GetPresets: () => ipcRenderer.invoke('lyrics-v2:get-presets'),
+  themePackExport: (payload) => ipcRenderer.invoke('themePack:export', payload || {}),
+  themePackImport: () => ipcRenderer.invoke('themePack:import'),
   lyricsV2Perf: () => ipcRenderer.invoke('lyrics-v2:perf'),
   onLyricsV2State: (cb) => {
     const listener = (_e, s) => cb(s);

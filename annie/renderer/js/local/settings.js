@@ -54,7 +54,8 @@
     saveLrc: true,         // 下载时在目录生成旁挂 .lrc 歌词文件（嵌入标签始终做）
     saveCover: true,        // 下载时在目录生成封面图片文件（嵌入标签始终做）
     closeToTray: false,      // V3.5.9：关闭主窗口后驻留系统托盘（默认关=关窗即退出，保证更新顺利安装）
-    accent: 'default',       // V3.5.17：强调色（default=主题原色；AM/粒子舞台生效）
+    accent: 'default',       // V3.5.17：强调色（default=主题原色；AM/粒子舞台生效；custom=自定义取色）
+    accentCustom: '#fa2d55', // V5.2.3：自定义强调色（accent==='custom' 时生效，亮副色自动混白派生）
     amViz: true,              // V3.5.17：AM 主题底部实时频谱条
     amVizColor: 'cover',      // V4.3.17：频谱条配色 cover|coverMulti|rainbow|heat|accent
     amLRBar: 'on',            // V4.4.7（PR#6）：信息面板电平条 on|off
@@ -73,20 +74,26 @@
     azure:   { name: '天际蓝', a: '#3b82f6', b: '#60a5fa' },
     violet:  { name: '罗兰紫', a: '#8b5cf6', b: '#a78bfa' }
   };
+  function isHex6(v) { return typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v); }
+  function mixWhiteHex(hex, ratio) {
+    var n = parseInt(hex.slice(1), 16), r = ratio || 0.24;
+    return '#' + [((n >> 16) & 255), ((n >> 8) & 255), (n & 255)].map(function (c) { return Math.round(c + (255 - c) * r).toString(16).padStart(2, '0'); }).join('');
+  }
   function applyAccent() {
     var de = document.documentElement;
     var amRoot = document.getElementById('am-root'); // --am-accent 定义在 #am-root 上，元素级定义优先于继承，须直设
     var key = ui.accent || 'default';
-    var preset = ACCENTS[key] || ACCENTS.default;
+    var preset = key === 'custom' ? { a: (isHex6(ui.accentCustom) ? ui.accentCustom : '#fa2d55'), b: '' } : (ACCENTS[key] || ACCENTS.default);
     if (!preset.a) { // 默认：清除覆盖，回主题原色
       ['--am-accent', '--am-accent-2', '--accent', '--glow'].forEach(function (v) { de.style.removeProperty(v); if (amRoot) amRoot.style.removeProperty(v); });
       return;
     }
+    var bVal = preset.b || mixWhiteHex(preset.a, 0.24);
     de.style.setProperty('--am-accent', preset.a);
-    de.style.setProperty('--am-accent-2', preset.b);
+    de.style.setProperty('--am-accent-2', bVal);
     de.style.setProperty('--accent', preset.a);
-    de.style.setProperty('--glow', preset.b);
-    if (amRoot) { amRoot.style.setProperty('--am-accent', preset.a); amRoot.style.setProperty('--am-accent-2', preset.b); }
+    de.style.setProperty('--glow', bVal);
+    if (amRoot) { amRoot.style.setProperty('--am-accent', preset.a); amRoot.style.setProperty('--am-accent-2', bVal); }
   }
   var ui = Object.assign({}, DEFAULTS);
   var saveTimer = null;
@@ -700,6 +707,17 @@
     accLab.appendChild(el('div', 'set-hint', '按钮/进度条/选中高亮的颜色；作用于 AM、粒子舞台与 FB2K 主题（默认=各主题原色）'));
     var accWrap = el('div', 'set-ctrl'); accWrap.style.gap = '8px'; accWrap.style.flexWrap = 'wrap';
     var accSwatches = [];
+    var swCustom = null, accColorInput = null;
+    function syncAccSwatches() {
+      var cur = ui.accent || 'default';
+      accSwatches.forEach(function (x) { x.classList.toggle('on', x.dataset.acc === cur); });
+      var ca = isHex6(ui.accentCustom) ? ui.accentCustom : '#fa2d55';
+      if (swCustom) {
+        swCustom.style.background = 'linear-gradient(135deg,' + ca + ',' + mixWhiteHex(ca, 0.24) + ')';
+        swCustom.classList.toggle('on', cur === 'custom');
+      }
+      if (accColorInput && document.activeElement !== accColorInput) accColorInput.value = ca;
+    }
     Object.keys(ACCENTS).forEach(function (k) {
       var sw = el('button', 'acc-sw');
       sw.title = ACCENTS[k].name;
@@ -713,13 +731,99 @@
       sw.onclick = function () {
         ui.accent = k; save();
         applyAccent();
-        accSwatches.forEach(function (x) { x.classList.toggle('on', x.dataset.acc === k); });
+        syncAccSwatches();
       };
       accSwatches.push(sw); accWrap.appendChild(sw);
     });
-    accSwatches.forEach(function (x) { x.classList.toggle('on', x.dataset.acc === (ui.accent || 'default')); });
+    /* V5.2.3：自定义强调色色块（内嵌隐形取色盘：点击圆块即弹系统取色器，亮副色自动混白派生） */
+    swCustom = el('div', 'acc-sw');
+    swCustom.dataset.acc = 'custom'; swCustom.title = '自定义强调色（点击打开系统取色盘）';
+    swCustom.style.position = 'relative'; swCustom.style.overflow = 'hidden'; swCustom.style.cursor = 'pointer';
+    accColorInput = document.createElement('input'); accColorInput.type = 'color'; accColorInput.title = '自定义强调色取色器';
+    accColorInput.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;padding:0;border:none';
+    var _accColorT = null;
+    accColorInput.oninput = function () {
+      clearTimeout(_accColorT);
+      _accColorT = setTimeout(function () {
+        ui.accentCustom = accColorInput.value; ui.accent = 'custom'; save(); applyAccent(); syncAccSwatches();
+      }, 80);
+    };
+    swCustom.appendChild(accColorInput);
+    accWrap.appendChild(swCustom);
+    syncAccSwatches();
     accRow.appendChild(accLab); accRow.appendChild(accWrap);
     s5.appendChild(accRow);
+
+    /* ---------- V5.2.3：外观分享包 .annietheme（导出/导入整套外观参数） ---------- */
+    (function buildThemePackRows() {
+      var TP_VINYL_KEYS = ['cover', 'scale', 'op', 'speed', 'pos', 'hole'];
+      var TP_LS_MAP = {
+        scale: 'annieplayer.am.lyrscale', lineHeight: 'annieplayer.am.lyrlh', wordLimit: 'annieplayer.am.lyrwordlimit',
+        immScale: 'annieplayer.imm.lyrscale', immLineHeight: 'annieplayer.imm.lyrlh', immWordLimit: 'annieplayer.imm.lyrwordlimit'
+      };
+      function lsStr(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+      function lsNumDef(k, def) { var v = parseFloat(lsStr(k)); return isFinite(v) ? v : def; }
+      function collectLocal() {
+        var amScale = lsNumDef('annieplayer.am.lyrscale', 1), amLh = lsNumDef('annieplayer.am.lyrlh', 1.45);
+        return {
+          ui: Object.assign({}, ui),
+          vinyl: { cover: lsNumDef('annieplayer.am.vinyl.cover', 73), scale: lsNumDef('annieplayer.am.vinyl.scale', 1), op: lsNumDef('annieplayer.am.vinyl.op', 1), speed: lsNumDef('annieplayer.am.vinyl.speed', 18), pos: lsStr('annieplayer.am.vinyl.pos') || 'center', hole: lsStr('annieplayer.am.vinyl.hole') || '1' },
+          amLyric: { scale: amScale, lineHeight: amLh, wordLimit: lsNumDef('annieplayer.am.lyrwordlimit', 0), immScale: lsNumDef('annieplayer.imm.lyrscale', amScale), immLineHeight: lsNumDef('annieplayer.imm.lyrlh', amLh), immWordLimit: lsNumDef('annieplayer.imm.lyrwordlimit', 0) }
+        };
+      }
+      function applyLocalPack(pack) {
+        if (!pack || typeof pack !== 'object') return;
+        var u = pack.ui || {};
+        Object.keys(u).forEach(function (k) { ui[k] = u[k]; });
+        save(); applyAll(); syncAccSwatches();
+        try { s5.querySelectorAll('[data-palette]').forEach(function (c) { c.classList.toggle('active', c.dataset.palette === (ui.palette || 'gold')); }); } catch (eP) { }
+        var v = pack.vinyl || {};
+        TP_VINYL_KEYS.forEach(function (k) { if (v[k] !== undefined) { try { localStorage.setItem('annieplayer.am.vinyl.' + k, String(v[k])); } catch (eV) { } } });
+        try { var AM = window.__annieAMInternal; if (AM && AM.applyVinylStyle) { AM.applyVinylStyle(); if (AM.persistVinylCfg) AM.persistVinylCfg(); } } catch (eVs) { }
+        var al = pack.amLyric || {};
+        Object.keys(TP_LS_MAP).forEach(function (k) { if (al[k] !== undefined) { try { localStorage.setItem(TP_LS_MAP[k], String(al[k])); } catch (eL) { } } });
+        try { if (window.amLyrStyle) window.amLyrStyle(); if (window.amLyrRerender) window.amLyrRerender(); } catch (eAl) { }
+      }
+
+      var tpRow = markItem(el('div', 'set-row'), '外观分享包 导出 导入 外观配方 annietheme 主题分享 配方 theme pack');
+      var tpLab = el('div'); tpLab.appendChild(el('div', '', '外观分享包（.annietheme）'));
+      tpLab.appendChild(el('div', 'set-hint', '把配色方案、强调色、彩胶参数、频谱配色、AM 歌词与桌面歌词 V2 外观打包发给朋友一键复刻。仅含外观参数，不含路径/账号/壁纸图片。'));
+      var tpCtl = el('div', 'set-ctrl'); tpCtl.style.cssText += ';gap:8px;flex-wrap:wrap;align-items:center';
+      var tpName = document.createElement('input'); tpName.type = 'text'; tpName.placeholder = '外观名称'; tpName.maxLength = 40;
+      try { tpName.value = localStorage.getItem('annieplayer.themePackName') || '我的外观'; } catch (eN) { tpName.value = '我的外观'; }
+      tpName.style.cssText = 'width:110px;height:26px;padding:0 8px;border:1px solid var(--am-sep,rgba(255,255,255,.2));border-radius:6px;background:rgba(127,127,127,.08);color:inherit;font-size:12px';
+      tpName.onchange = function () { try { localStorage.setItem('annieplayer.themePackName', tpName.value.trim()); } catch (eN2) { } };
+      var bExp = el('button', 'btn-ghost', '导出外观包'), bImp = el('button', 'btn-ghost', '导入外观包…');
+      var tpStatus = el('span', 'set-val', ''); tpStatus.style.fontSize = '11px';
+      function tpFeedback(msg, ok) {
+        tpStatus.textContent = msg || '';
+        tpStatus.style.color = ok === false ? '#ff6b6b' : (ok === true ? '#3ddc97' : 'inherit');
+        try { if (msg && typeof proToast === 'function') proToast(msg); } catch (eT) { }
+      }
+      bExp.onclick = async function () {
+        if (!window.mine || !window.mine.themePackExport) return tpFeedback('当前环境不支持导出', false);
+        var p = collectLocal();
+        tpFeedback('正在导出…', true);
+        var r = await window.mine.themePackExport({ name: tpName.value, ui: p.ui, vinyl: p.vinyl, amLyric: p.amLyric }).catch(function (e) { return { ok: false, error: String(e) }; });
+        if (!r) return;
+        if (r.canceled) { tpFeedback('', true); return; }
+        if (r.ok) tpFeedback('已导出「' + (r.name || '') + '」', true);
+        else tpFeedback(r.error || '导出失败', false);
+      };
+      bImp.onclick = async function () {
+        if (!window.mine || !window.mine.themePackImport) return tpFeedback('当前环境不支持导入', false);
+        tpFeedback('请选择 .annietheme 文件…', true);
+        var r = await window.mine.themePackImport().catch(function (e) { return { ok: false, error: String(e) }; });
+        if (!r) return;
+        if (r.canceled) { tpFeedback('', true); return; }
+        if (!r.ok) return tpFeedback(r.error || '导入失败', false);
+        try { applyLocalPack(r.pack); } catch (eAp) { return tpFeedback('部分外观应用失败：' + String(eAp && eAp.message || eAp), false); }
+        tpFeedback('已导入「' + (r.name || '') + '」' + (r.appliedV2Keys ? '（含桌面歌词 V2 换肤）' : '') + '；壁纸未随包迁移', true);
+      };
+      tpCtl.appendChild(tpName); tpCtl.appendChild(bExp); tpCtl.appendChild(bImp); tpCtl.appendChild(tpStatus);
+      tpRow.appendChild(tpLab); tpRow.appendChild(tpCtl);
+      s5.appendChild(tpRow);
+    })();
 
     // —— AM 频谱可视化条开关（V3.5.17） ——
     var vizRow = markItem(el('div', 'set-row'), 'am 频谱 可视化 频谱条 spectrum 底部动画');
@@ -4481,7 +4585,7 @@
       for (var k in patch) { if (patch[k] !== undefined) ui[k] = patch[k]; }
       save();
       if ('palette' in patch) applyPalette();
-      if ('accent' in patch) applyAccent();
+      if ('accent' in patch || 'accentCustom' in patch) applyAccent();
       applyVisual();
     },
     hydrate: function (saved) {

@@ -1543,6 +1543,8 @@ function registerIpc() {
   lyricsV2.setMainWindowGetter(() => mainWindow);
   lyricsV2.register();
   global.__annieLyricsV2 = lyricsV2;
+  // 外观分享包（.annietheme）：纯 JSON 白名单导入/导出，桌面歌词 V2 部分在主进程直接生效
+  require('./theme-pack.cjs').registerThemePackIpc({ ipcMain, dialog, getMainWindow: () => mainWindow, lyricsV2 });
   ipcMain.handle('dlyrics:toggle', () => lyricsV2.toggle());
   ipcMain.handle('dlyrics:setCompat', () => ({ ok: true, compat: false, v2: true }));
   ipcMain.handle('dlyrics:getCompat', () => false);
