@@ -74,7 +74,11 @@ html, body { width: 100%; height: 100%; margin: 0; padding: 0; overflow: hidden;
   -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; clip-path: inset(0 100% 0 0); }
 .overlay.has-glow .bl-line.is-active .bl-word-fill { filter: drop-shadow(0 0 5px var(--glow-color)); }
 .bl-line.is-past .bl-word-fill { clip-path: inset(0 0 0 0); }
-.bl-mode-classic .bl-line:not(.is-active) .bl-extra { display: none; }
+.bl-mode-classic .bl-line:not(.is-active) .bl-extra,
+.bl-mode-classic .bl-line:not(.is-active) .bl-inline-extra { display: none; }
+.bl-inline-extra { display: inline-block; vertical-align: baseline; margin-left: .48em; font-size: calc(1em * var(--inline-scale, .62)); line-height: inherit; letter-spacing: .012em; font-weight: 500; color: var(--translation-color); text-shadow: 0 1px var(--shadow-blur) var(--shadow-color); }
+.bl-inline-extra + .bl-inline-extra { margin-left: .34em; opacity: .92; }
+.bl-inline-romaji { font-size: calc(1em * var(--inline-scale, .62) * .88); }
 .bl-extra { margin-top: .08em; font-size: .62em; line-height: 1.15; letter-spacing: .012em; font-weight: 500; color: var(--translation-color);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; text-shadow: 0 1px var(--shadow-blur) var(--shadow-color); }
 .bl-line.is-active .bl-extra { color: var(--translation-color); }

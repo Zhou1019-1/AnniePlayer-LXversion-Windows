@@ -56,13 +56,14 @@ export const DEFAULT_V2_SETTINGS = {
   showTranslation: false,
   showRomaji: false,
   swapLanguages: false,
+  inlineSecondary: false, inlineScale: 0.62,
   unplayed:'#e8eaf0', unplayedAlpha:0.65, sungStart:'#ffd23f', sungMid:'#ffd23f', sungEnd:'#ffd23f',
   translation:'#e8eaf0', translationAlpha:0.65, stroke:'#080a10', strokeWidth:1, shadow:'#000000', shadowBlur:6,
   glow:false, glowColor:'#ffd23f', fontFamily:'"Microsoft YaHei UI", "Segoe UI", sans-serif', fontWeight:600,
   fontSize:35, backgroundAlpha:0, textAlpha:1, letterSpacing:0.02, lineGap:8, align:'center',
   frameCap:60, emptyMode:'A', showInstrumental:true, hideInstrumental:false, instrumentalText:'♪ 纯音乐，请欣赏',
   hoverOpacity:0.08, pauseOpacity:0.20,
-  coverColor:false, screenProtection:false, fullscreenHide:true, borderlessHide:false,
+  coverColor:false, keepManualHeight:false, screenProtection:false, fullscreenHide:true, borderlessHide:false,
   status:'ready', text:''
 };
 

@@ -1,5 +1,5 @@
 /* V2 clean-room DOM renderer: transparent stage, optional bilingual, three gradient modes, per-line auto-fit. */
-import { wordProgress } from './engine/lrc-parser.js';
+import { wordProgress, planLineContent } from './engine/lrc-parser.js';
 const make = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 
 export class IndependentLyricRenderer {
@@ -12,11 +12,10 @@ export class IndependentLyricRenderer {
   _makeNode(index) {
     const line = this.lines[index]; if (!line) return null;
     const cached = this.lineNodes.get(index); if (cached) return cached;
-    const s = this.settings, hasT = !!(s.showTranslation && line.translation);
-    const swapped = hasT && s.swapLanguages;
-    const primaryText = swapped ? line.translation : line.text;
-    const words = (!swapped && line.words && line.words.length) ? line.words : [{ text: primaryText, startMs: line.startMs, endMs: Math.max(line.startMs + 300, line.endMs) }];
+    const s = this.settings, plan = planLineContent(line, s);
+    const words = plan.words;
     const node = make('div', 'bl-line'); node.dataset.index = String(index);
+    node.classList.toggle('has-inline', plan.inline);
     const main = make('div', 'bl-main'); node._mainEl = main; node._extras = []; node.appendChild(main);
     node._words = words; node._wordEls = []; node._fills = []; node._pcts = new Array(words.length).fill(-1);
     for (const word of words) {
@@ -26,10 +25,10 @@ export class IndependentLyricRenderer {
       const fill = make('span', 'bl-word-fill', word.text); fill.setAttribute('aria-hidden', 'true');
       span.append(base, fill); main.appendChild(span); node._wordEls.push(span); node._fills.push(fill);
     }
-    let secondaryText = '';
-    if (hasT) secondaryText = swapped ? line.text : line.translation;
-    if (secondaryText) { const ex = make('div', 'bl-extra bl-translation', secondaryText); node.appendChild(ex); node._extras.push(ex); }
-    if (s.showRomaji && line.romaji) { const ex = make('div', 'bl-extra bl-romaji', line.romaji); node.appendChild(ex); node._extras.push(ex); }
+    for (const item of plan.secondary) {
+      if (plan.inline) main.appendChild(make('span', `bl-inline-extra bl-inline-${item.kind}`, item.text));
+      else { const ex = make('div', `bl-extra bl-${item.kind}`, item.text); node.appendChild(ex); node._extras.push(ex); }
+    }
     node._styledVersion = -1; this.lineNodes.set(index, node); return node;
   }
   _styleWords(node) {

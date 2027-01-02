@@ -32,3 +32,11 @@ export function adaptFontForResize({ edge, baseFont, startW, startH, w, h, min =
   const raw = baseFont * resizeRatioFor(edge, w / startW, h / startH);
   return Math.max(min, Math.min(max, Math.round(raw * 10) / 10));
 }
+
+/** Direction A: whether automatic tight-height hugging should be skipped right now.
+ * Always skip while the pointer is actively resizing; when keepManualHeight is enabled,
+ * keep the height chosen by the user after manual resize until reset by mode change / toggle. */
+export function shouldSkipTightHeight({ keepManualHeight = false, manualHeightKept = false, manualResizeActive = false } = {}) {
+  if (manualResizeActive) return true;
+  return !!(keepManualHeight && manualHeightKept);
+}

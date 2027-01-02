@@ -15,7 +15,7 @@ const { recoverBounds, recordOf } = require('./lyrics-v2-display.cjs');
 const FONT_MIN = 16, FONT_MAX = 72, MIN_WINDOW_W = 160, MIN_WINDOW_H = 66, TOP_BAR_H = 44, MIN_FIT_H = 28;
 const MODES = ['classic', 'multi', 'single'];
 // 源码内版本常量：不依赖构建期写入的 version.json，保证上游 npm run dist / release.yml 打包后版本号准确。
-const LYRICS_V2_VERSION = '0.1.31';
+const LYRICS_V2_VERSION = '0.1.32';
 
 function readVersion() {
   return LYRICS_V2_VERSION;
@@ -28,6 +28,7 @@ module.exports = function createLyricsV2({ app, BrowserWindow, ipcMain, screen }
   const now = () => performance.now();
   const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
   const clampFadeOpacity = (value, fallback) => { const n = Number(value); return Number.isFinite(n) ? clamp(n, 0, 1) : fallback; };
+  const normalizeInlineScale = (value) => { const n = Number(value); return (value != null && value !== '' && Number.isFinite(n)) ? clamp(n, 0.4, 1) : (Number(DEFAULT_V2_SETTINGS.inlineScale) || 0.62); };
 
   const state = {
     enabled: false, locked: false, alwaysOnTop: true, mode: 'classic',
@@ -77,6 +78,8 @@ module.exports = function createLyricsV2({ app, BrowserWindow, ipcMain, screen }
         if (th && th !== 'annie-legacy' && p && raw.settings.translation === p.translation) { state.settings.translation = p.sungStart; state.settings.translationAlpha = 0.9; }
         state.settings.hoverOpacity = clampFadeOpacity(state.settings.hoverOpacity, DEFAULT_V2_SETTINGS.hoverOpacity);
         state.settings.pauseOpacity = clampFadeOpacity(state.settings.pauseOpacity, DEFAULT_V2_SETTINGS.pauseOpacity);
+        state.settings.inlineSecondary = !!state.settings.inlineSecondary;
+        state.settings.inlineScale = normalizeInlineScale(state.settings.inlineScale);
       }
     } catch { }
   }
@@ -302,12 +305,21 @@ module.exports = function createLyricsV2({ app, BrowserWindow, ipcMain, screen }
     state.settings.fontSize = clamp(Number(state.settings.fontSize) || INITIAL_FONT_SIZE, FONT_MIN, FONT_MAX);
     state.settings.hoverOpacity = clampFadeOpacity(state.settings.hoverOpacity, DEFAULT_V2_SETTINGS.hoverOpacity);
     state.settings.pauseOpacity = clampFadeOpacity(state.settings.pauseOpacity, DEFAULT_V2_SETTINGS.pauseOpacity);
+    state.settings.coverColor = !!state.settings.coverColor;
+    state.settings.keepManualHeight = !!state.settings.keepManualHeight;
+    state.settings.inlineSecondary = !!state.settings.inlineSecondary;
+    state.settings.inlineScale = normalizeInlineScale(state.settings.inlineScale);
     if (win && !win.isDestroyed()) { try { win.setContentProtection(!!state.settings.screenProtection); } catch { } }
     pushSettings();
   }
+  function sanitizeCoverPalette(arr) {
+    if (!Array.isArray(arr)) return null;
+    const clean = arr.filter((v) => /^#[0-9a-f]{6}$/i.test(String(v || ''))).slice(0, 3).map((v) => String(v).toLowerCase());
+    return clean.length ? clean : null;
+  }
   function buildTrack(p) {
     const raw = String(p.raw || ''), trans = String(p.tlyric || ''), roma = String(p.rlyric || '');
-    return { id: String(p.trackId || p.title || 'unknown'), lrc: raw, tlyric: trans, rlyric: roma, duration: Number(p.durationMs) || 0, coverPalette: null };
+    return { id: String(p.trackId || p.title || 'unknown'), lrc: raw, tlyric: trans, rlyric: roma, duration: Number(p.durationMs) || 0, coverPalette: sanitizeCoverPalette(p.coverPalette) };
   }
   function trackKeyOf(t) { return t ? `${t.id}|${t.lrc.length}|${t.tlyric.length}|${t.rlyric.length}` : ''; }
 
@@ -323,6 +335,9 @@ module.exports = function createLyricsV2({ app, BrowserWindow, ipcMain, screen }
         state.loading = true;
         state.loadingTimer = setTimeout(() => { state.loading = false; if (win && !win.isDestroyed()) sendLyric(makeSnapshot('status')); sendToMain('lyrics-v2:state', makeSnapshot('status')); }, 1400);
       } else { state.loading = false; }
+    } else {
+      // 非切歌时同步异步后到的封面调色板（切歌 key 不含 palette，避免触发整首歌词 fullLoad 重排）
+      state.track.coverPalette = track.coverPalette;
     }
     if (Number.isFinite(Number(p.posMs))) state.basePos = Math.max(0, Number(p.posMs));
     else if (Number.isFinite(Number(p.pos))) state.basePos = Math.max(0, Number(p.pos) * 1000);
@@ -419,7 +434,7 @@ module.exports = function createLyricsV2({ app, BrowserWindow, ipcMain, screen }
     if (cmd === 'set-settings') { applySettings(payload.patch || {}); return null; }
     if (cmd === 'apply-preset') { const next = applyPreset(state.settings, payload.id); if (next !== state.settings) { state.settings = next; pushSettings(); } return null; }
     if (cmd === 'reset-settings') {
-      const keepKeys = ['fontSize', 'frameCap', 'showTranslation', 'showRomaji', 'swapLanguages', 'emptyMode', 'showInstrumental', 'hideInstrumental', 'instrumentalText', 'screenProtection', 'coverColor', 'fullscreenHide'];
+      const keepKeys = ['fontSize', 'frameCap', 'showTranslation', 'showRomaji', 'swapLanguages', 'inlineSecondary', 'inlineScale', 'emptyMode', 'showInstrumental', 'hideInstrumental', 'instrumentalText', 'screenProtection', 'coverColor', 'keepManualHeight', 'fullscreenHide'];
       const next = { ...state.settings };
       for (const k of ['theme', 'preset', 'unplayed', 'unplayedAlpha', 'sungStart', 'sungMid', 'sungEnd', 'translation', 'translationAlpha', 'stroke', 'strokeWidth', 'shadow', 'shadowBlur', 'glow', 'glowColor', 'gradientMode', 'fontFamily', 'fontWeight', 'backgroundAlpha', 'textAlpha', 'letterSpacing', 'lineGap']) next[k] = k === 'theme' || k === 'preset' ? 'annie-legacy' : DEFAULT_V2_SETTINGS[k];
       state.settings = next; pushSettings(); return null;

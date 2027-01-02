@@ -119,3 +119,21 @@ export function wordProgress(word, effectiveMs) {
   const span = Math.max(1, word.endMs - word.startMs);
   return Math.max(0, Math.min(1, (effectiveMs - word.startMs) / span));
 }
+
+/** 一行歌词的内容排布计划：主文本/逐字词序列 + 副语言条目及其摆放方式（block 上下分行 / inline 同排内联）。 */
+export function planLineContent(line, settings = {}) {
+  const s = settings || {};
+  const hasT = !!(s.showTranslation && line && line.translation);
+  const swapped = hasT && !!s.swapLanguages;
+  const primaryText = line ? String((swapped ? line.translation : line.text) || '') : '';
+  const words = line && (!swapped && line.words && line.words.length)
+    ? line.words
+    : [{ text: primaryText, startMs: line ? line.startMs : 0, endMs: line ? Math.max(line.startMs + 300, line.endMs) : 300 }];
+  const secondary = [];
+  if (hasT) {
+    const tText = swapped ? line.text : line.translation;
+    if (tText) secondary.push({ text: String(tText), kind: 'translation' });
+  }
+  if (s.showRomaji && line && line.romaji) secondary.push({ text: String(line.romaji), kind: 'romaji' });
+  return { primaryText, words, secondary, inline: !!s.inlineSecondary && secondary.length > 0 };
+}

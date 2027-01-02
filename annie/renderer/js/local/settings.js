@@ -1834,6 +1834,10 @@
     var advFrameCap = advSelect('桌面歌词 v2 帧率 frameCap', '帧率', 'frameCap', [['60', '60 fps'], ['120', '120 fps'], ['0', '跟随显示']]);
     var advScreenProtection = advCheck('桌面歌词 v2 防截屏 screenProtection', '防截屏（黑屏保护，默认关）', 'screenProtection');
     var advSwapLang = advCheck('桌面歌词 v2 主副语言交换 swapLanguages', '原文/译文对调（需要译文）', 'swapLanguages');
+    var advInlineSec = advCheck('桌面歌词 v2 同排内联 原文译文同行 inlineSecondary 同行并排', '副语言同排内联（译文/罗马音与原文同一行并排，不再另起一行）', 'inlineSecondary');
+    var advInlineScale = advSlider('桌面歌词 v2 内联副语言字号比例 inlineScale', '内联副语言字号比例', 'inlineScale', 0.4, 1, 0.02, function (v) { return Math.round(v * 100) + '%'; });
+    var advCoverColor = advCheck('桌面歌词 v2 封面取色 coverColor 专辑封面配色 跟随封面', '歌词高亮色跟随封面取色（开启动态配色，关闭用上方已唱颜色）', 'coverColor');
+    var advKeepManualH = advCheck('桌面歌词 v2 保持手动窗口高度 keepManualHeight 拉高窗口不缩回 固定高度', '保持手动拉伸的窗口高度（切换模式或取消勾选后恢复自动贴合）', 'keepManualHeight');
     var advFullscreenHide = advCheck('桌面歌词 v2 全屏自动隐藏 fullscreenHide', '全屏时自动隐藏歌词（退出全屏恢复）', 'fullscreenHide');
     var advEmptyMode = advSelect('桌面歌词 v2 无歌词 方案 emptyMode', '无歌词/加载失败时', 'emptyMode', [['A', '方案A：显示提示（失败3秒后隐藏）'], ['B', '方案B：直接隐藏'], ['C', '方案C：一直提示']]);
     var advShowInstrumental = advCheck('桌面歌词 v2 纯音乐显示 showInstrumental', '纯音乐时显示提示（识别到纯音乐才生效）', 'showInstrumental');
@@ -1854,8 +1858,8 @@
       if (ae !== advGradient && st.gradientMode) advGradient.value = st.gradientMode;
       if (ae !== advFrameCap && st.frameCap != null) advFrameCap.value = String(st.frameCap);
       if (ae !== advEmptyMode && st.emptyMode) advEmptyMode.value = st.emptyMode;
-      advGlow.checked = !!st.glow; advScreenProtection.checked = !!st.screenProtection; advSwapLang.checked = !!st.swapLanguages; advFullscreenHide.checked = st.fullscreenHide !== false; advShowInstrumental.checked = st.showInstrumental !== false; advHideInstrumental.checked = !!st.hideInstrumental;
-      [ [advFontWeight,'fontWeight',600], [advFontSize,'fontSize',36], [advUnplayedAlpha,'unplayedAlpha',0.65], [advTransAlpha,'translationAlpha',0.65], [advTextAlpha,'textAlpha',1], [advBgAlpha,'backgroundAlpha',0], [advStrokeWidth,'strokeWidth',1], [advShadowBlur,'shadowBlur',6], [advLetterSpacing,'letterSpacing',0.02], [advLineGap,'lineGap',8] ].forEach(function (p) { var v = st[p[1]] != null ? Number(st[p[1]]) : p[2]; if (ae !== p[0].input) { p[0].input.value = v; p[0].val.textContent = p[0].fmt(v); } });
+      advGlow.checked = !!st.glow; advScreenProtection.checked = !!st.screenProtection; advSwapLang.checked = !!st.swapLanguages; advInlineSec.checked = !!st.inlineSecondary; advFullscreenHide.checked = st.fullscreenHide !== false; advShowInstrumental.checked = st.showInstrumental !== false; advHideInstrumental.checked = !!st.hideInstrumental; advCoverColor.checked = !!st.coverColor; advKeepManualH.checked = !!st.keepManualHeight;
+      [ [advFontWeight,'fontWeight',600], [advFontSize,'fontSize',36], [advUnplayedAlpha,'unplayedAlpha',0.65], [advTransAlpha,'translationAlpha',0.65], [advTextAlpha,'textAlpha',1], [advBgAlpha,'backgroundAlpha',0], [advStrokeWidth,'strokeWidth',1], [advShadowBlur,'shadowBlur',6], [advLetterSpacing,'letterSpacing',0.02], [advLineGap,'lineGap',8], [advInlineScale,'inlineScale',0.62] ].forEach(function (p) { var v = st[p[1]] != null ? Number(st[p[1]]) : p[2]; if (ae !== p[0].input) { p[0].input.value = v; p[0].val.textContent = p[0].fmt(v); } });
       if (ae !== advInstrText) advInstrText.value = st.instrumentalText || '♪ 纯音乐，请欣赏';
     }
     dlV2RenderAdv({ settings: {} });

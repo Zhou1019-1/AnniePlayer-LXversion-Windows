@@ -4,7 +4,7 @@ import { IndependentLyricRenderer } from './lyric-renderer.js';
 import { DEFAULT_V2_SETTINGS } from './presets.js';
 import { paletteFromCanvas } from './cover-color.js';
 import { createHostClient } from '../shared/host-client.js';
-import { RESIZE_BAND_DP, edgeAtPoint, cursorForEdge, adaptFontForResize } from './engine/scale-logic.js';
+import { RESIZE_BAND_DP, edgeAtPoint, cursorForEdge, adaptFontForResize, shouldSkipTightHeight } from './engine/scale-logic.js';
 import { resolveFadeState, normalizeFadeOpacity } from './engine/fade-logic.js';
 
 const $ = (s) => document.querySelector(s);
@@ -21,7 +21,7 @@ let manualResizeActive = false, interactive = false, controlsVisible = false;
 let pointerInside = false, fadeState = { mode: 'normal', opacity: 1, fadeClass: '' };
 let fitRaf = 0, settingsReady = false, resizeAnchor = null, initialContentFitDone = false;
 let fitTightRaf = 0;
-let lastCoverKey = '', coverOverride = null;
+let lastCoverKey = '', coverOverride = null, manualHeightKept = false;
 let resizeEdge = '', pendingFontTarget = null, pendingFontUntil = 0;
 const frameStats = { frames: 0, sumMs: 0, maxMs: 0, slowFrames: 0 };
 const timeline = new LyricTimeline({ now: () => performance.now(), resyncThresholdMs: 45 });
@@ -43,6 +43,9 @@ function normalizeSettings(input) {
   s.hoverOpacity = normalizeFadeOpacity(s.hoverOpacity, DEFAULT_V2_SETTINGS.hoverOpacity); s.pauseOpacity = normalizeFadeOpacity(s.pauseOpacity, DEFAULT_V2_SETTINGS.pauseOpacity);
   s.frameCap = Number(s.frameCap) === 0 ? 0 : clamp(Number(s.frameCap) || 60, 24, 240); s.gradientMode = ['line','word','solid'].includes(s.gradientMode) ? s.gradientMode : 'line';
   s.showTranslation = !!s.showTranslation; s.showRomaji = !!s.showRomaji; s.swapLanguages = !!s.swapLanguages;
+  s.inlineSecondary = !!s.inlineSecondary; const inlineScaleNum = Number(s.inlineScale);
+  s.inlineScale = (s.inlineScale != null && s.inlineScale !== '' && Number.isFinite(inlineScaleNum)) ? clamp(inlineScaleNum, 0.4, 1) : DEFAULT_V2_SETTINGS.inlineScale;
+  s.coverColor = !!s.coverColor; s.keepManualHeight = !!s.keepManualHeight;
   s.emptyMode = ['A','B','C'].includes(s.emptyMode) ? s.emptyMode : 'A'; s.showInstrumental = s.showInstrumental !== false; s.hideInstrumental = !!s.hideInstrumental;
   s.status = ['ready','loading','instrumental','no-lyrics','error'].includes(s.status) ? s.status : 'ready';
   return s;
@@ -58,6 +61,7 @@ function applyAppearance() {
   overlay.style.setProperty('--shadow-color', settings.shadow); overlay.style.setProperty('--shadow-blur', `${settings.shadowBlur}px`); overlay.style.setProperty('--glow-color', settings.glowColor);
   overlay.style.setProperty('--font-family', settings.fontFamily); overlay.style.setProperty('--font-weight', String(settings.fontWeight));
   overlay.style.setProperty('--letter-spacing', `${settings.letterSpacing}em`); overlay.style.setProperty('--line-gap', `${settings.lineGap}px`); overlay.style.setProperty('--text-alpha', String(settings.textAlpha));
+  overlay.style.setProperty('--inline-scale', String(settings.inlineScale));
   const editing = !(snapshot && snapshot.locked);
   const tintAlpha = Math.min(.85, settings.backgroundAlpha);
   overlay.style.setProperty('--surface-tint', String(tintAlpha));
@@ -114,7 +118,7 @@ function updateStatus() {
   overlay.classList.remove('status-hidden'); stage.classList.add('is-status'); statusEl.hidden = false; statusEl.textContent = text; statusKey = st + '|' + text; stopLoop();
   if (st === 'error' && settings.emptyMode === 'A') { const own = statusKey; statusTimer = setTimeout(() => { if (statusKey === own) overlay.classList.add('status-hidden'); }, 3000); }
 }
-const CONTENT_KEYS = ['showTranslation','showRomaji','swapLanguages'];
+const CONTENT_KEYS = ['showTranslation','showRomaji','swapLanguages','inlineSecondary'];
 function applySettings(input, { keepWindow = false } = {}) {
   // A snapshot that was in flight before our own A± click / drag must not pull the font back.
   let incoming = input || {};
@@ -126,8 +130,13 @@ function applySettings(input, { keepWindow = false } = {}) {
   const fontChanged = Math.abs(next.fontSize - prev.fontSize) > 0.001;
   const firstApply = !settingsReady; settingsReady = true;
   settings = next;
-  if (settings.coverColor && snapshot && snapshot.track) { const key = snapshot.track.id; if (lastCoverKey !== key) { lastCoverKey = key; coverOverride = Array.isArray(snapshot.track.coverPalette) ? snapshot.track.coverPalette : null; } }
+  if (settings.coverColor && snapshot && snapshot.track) {
+    const pal = Array.isArray(snapshot.track.coverPalette) ? snapshot.track.coverPalette : null;
+    const key = snapshot.track.id + '|' + (pal ? pal.join(',') : '');
+    if (key !== lastCoverKey) { lastCoverKey = key; coverOverride = pal; }
+  }
   if (!settings.coverColor) { coverOverride = null; lastCoverKey = ''; }
+  if (prev.keepManualHeight && !settings.keepManualHeight) manualHeightKept = false;
   renderer.styleVersion++; applyAppearance();
   if (renderer.lines.length) {
     if (contentChanged) { const sample = timeline.sample(); renderer.setLines(timeline.lines); renderer.setMode(currentMode, sample); }
@@ -172,7 +181,7 @@ function onSnapshot(s) {
   btnTop.classList.toggle('is-on', !!s.alwaysOnTop); if (!s.track) return;
   const raw = s.track.awlrc || s.track.lrc; const key = `${s.track.id}|${raw.length}|${(s.track.tlyric || '').length}|${(s.track.rlyric || '').length}`;
   if (key !== trackKey || !renderer.lines.length) { fullLoad(s); return; }
-  if ((s.mode || 'classic') !== currentMode) { currentMode = s.mode || 'classic'; updateModeButton(); renderer.setMode(currentMode, timeline.sample()); updateStatus(); }
+  if ((s.mode || 'classic') !== currentMode) { currentMode = s.mode || 'classic'; manualHeightKept = false; updateModeButton(); renderer.setMode(currentMode, timeline.sample()); updateStatus(); scheduleTightHeight(); }
   const transportChanged = !prev || ['transport','rate','offset','ready','auto-start','show'].includes(s.reason) || prev.playing !== s.playing || prev.rate !== s.rate || prev.offsetMs !== s.offsetMs;
   if (transportChanged) reconcile(s);
   else if (s.playing) startLoop();
@@ -191,7 +200,7 @@ function onEvent(e) {
   else if (e.type === 'manual-resize') {
     const wasActive = manualResizeActive; manualResizeActive = !!e.active; resizeEdge = manualResizeActive ? String(e.edge || '') : '';
     if (manualResizeActive) { if (!wasActive) resizeAnchor = { font: settings.fontSize, w: stage.clientWidth, h: stage.clientHeight, edge: resizeEdge }; }
-    else { if (resizeRaf) cancelAnimationFrame(resizeRaf); resizeRaf = 0; applyAutoFitFont(); resizeAnchor = null; resizeEdge = ''; scheduleTightHeight(); }
+    else { if (resizeRaf) cancelAnimationFrame(resizeRaf); resizeRaf = 0; applyAutoFitFont(); resizeAnchor = null; resizeEdge = ''; manualHeightKept = !!settings.keepManualHeight; scheduleTightHeight(); }
   }
 }
 const host = createHostClient({ onSnapshot, onClock, onEvent });
@@ -254,11 +263,12 @@ function tightContentHeight() {
   if (statusEl && !statusEl.hidden) return statusEl.getBoundingClientRect().height || statusEl.offsetHeight || 0;
   return 0;
 }
+function skipTightNow() { return shouldSkipTightHeight({ keepManualHeight: settings.keepManualHeight, manualHeightKept, manualResizeActive }); }
 function scheduleTightHeight() {
-  if (!snapshot || manualResizeActive) return;
+  if (!snapshot || skipTightNow()) return;
   if (fitTightRaf) cancelAnimationFrame(fitTightRaf);
   fitTightRaf = requestAnimationFrame(() => {
-    fitTightRaf = 0; if (!snapshot || manualResizeActive) return;
+    fitTightRaf = 0; if (!snapshot || skipTightNow()) return;
     let inner = tightContentHeight();
     if (!(inner > 0)) { if (!overlay.classList.contains('status-hidden')) return; inner = 0; }
     const want = Math.round(Math.max(TIGHT_MIN_H, Math.ceil(inner + TIGHT_PAD_Y)));
