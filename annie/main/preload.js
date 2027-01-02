@@ -16,6 +16,7 @@ contextBridge.exposeInMainWorld('mine', {
   hotkeysGetState: () => ipcRenderer.invoke('hotkeys:getState'),
   hotkeysSetBinding: (action, slot, acc) => ipcRenderer.invoke('hotkeys:setBinding', { action, slot, acc }),
   hotkeysReset: () => ipcRenderer.invoke('hotkeys:reset'),
+  abxPickAudio: () => ipcRenderer.invoke('abx:pickAudio'),
   playState: (s) => ipcRenderer.send('player:state', s),
   playerProgress: (p) => ipcRenderer.send('player:progress', p), // V3.5.18：任务栏进度条
   smtcUpdate: (o) => ipcRenderer.send('smtc:update', o), // V4.4.7：系统媒体会话（SMTC）元数据

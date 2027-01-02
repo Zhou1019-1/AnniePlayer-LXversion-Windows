@@ -576,6 +576,14 @@ function registerIpc() {
   ipcMain.handle('hotkeys:getState', () => hkManager().getState());
   ipcMain.handle('hotkeys:setBinding', (_e, m) => (m ? hkManager().setBinding(m.action, m.slot, m.acc) : { ok: false, error: '参数为空' }));
   ipcMain.handle('hotkeys:reset', () => hkManager().resetDefaults());
+  // A/B 音质对比选本地音源文件
+  ipcMain.handle('abx:pickAudio', async () => {
+    try {
+      const r = await dialog.showOpenDialog(mainWindow, { title: '选择本地对比音源', properties: ['openFile'], filters: [{ name: '音频文件', extensions: ['flac', 'mp3', 'wav', 'ape', 'aiff', 'aif', 'm4a', 'aac', 'alac', 'ogg', 'opus', 'wma', 'tta', 'wv', 'mka'] }] });
+      if (!r || r.canceled || !r.filePaths || !r.filePaths[0]) return { ok: false, canceled: true };
+      return { ok: true, path: r.filePaths[0] };
+    } catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
+  });
   // 渲染侧上报播放状态 → 窗口标题 + 托盘提示
   ipcMain.on('player:state', (_e, s) => {
     const st = { playing: !!(s && s.playing), title: String((s && s.title) || '').slice(0, 80) };

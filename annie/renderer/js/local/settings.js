@@ -4738,6 +4738,397 @@
     }
   };
 
+  /* ================= V5.2.3：音质 A/B 对比与 ABX 盲听（本地音源，引擎 play.abSwitch 同流切换） ================= */
+  (function initAbxFeature() {
+    var L = window.abxLogic;
+    if (!L) return;
+    function lsGet(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }
+    function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) { } }
+    function baseName(p) { return String(p || '').split(/[\\/]/).pop() || String(p || ''); }
+    function dirName(p) { var s = String(p || ''); var i = Math.max(s.lastIndexOf('\\'), s.lastIndexOf('/')); return i > 0 ? s.slice(0, i) : ''; }
+    function fmtSec(s) { return (Math.round((Number(s) || 0) * 10) / 10).toFixed(1) + 's'; }
+    function cryptoRng() {
+      try { var a = new Uint32Array(1); crypto.getRandomValues(a); return a[0] / 4294967296; } catch (e) { return Math.random(); }
+    }
+    function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+
+    var rt = {
+      active: false, pathA: lsGet('annieplayer.abx.pathA'), pathB: lsGet('annieplayer.abx.pathB'),
+      engineSlot: 'A',     // 内部真实播放槽位（只供切换逻辑使用，UI 渲染严禁读取此字段！）
+      displayKind: 'A',    // UI 显示类别：'A' | 'B' | 'X'（盲听中只知道 A/B/X 标签，不知道 X 背后是谁）
+      blindOn: false, busy: false, pendingTarget: null,
+      loopOn: false, loopStart: 30, loopEnd: 45,
+      startSec: 30, fadeMs: 50, bGainDb: 0,
+      abx: L.createAbxState(), timer: 0,
+      notice: '提示：A、B 建议选同一首歌的不同版本（母带/抓轨/编码规格），对比结果更可靠。',
+      noticeKind: ''
+    };
+    var uiRefs = null; // 面板 DOM 引用（未打开面板为 null）
+
+    function nowPos() {
+      if (typeof state === 'undefined') return 0;
+      return L.currentPositionOf({ position: state.position, playing: state.playing, posAt: state._posAt }, performance.now());
+    }
+    function syncBlindMask() {
+      document.documentElement.classList.toggle('abx-blind-active', !!rt.blindOn);
+      if (uiRefs) {
+        [uiRefs.inpA, uiRefs.inpB].forEach(function (inp, idx) {
+          if (!inp) return;
+          if (rt.blindOn) {
+            inp.value = '••••••••（盲听中已隐藏，退出盲听恢复显示）'; inp.disabled = true; inp.classList.add('abx-blind-mask');
+          } else {
+            inp.value = idx === 0 ? rt.pathA : rt.pathB; inp.disabled = false; inp.classList.remove('abx-blind-mask');
+          }
+        });
+      }
+    }
+    function setNotice(text, kind) { rt.notice = text || ''; rt.noticeKind = kind || ''; renderUi(); }
+
+    function ensureGaplessEnabled() {
+      try {
+        var u = window.annieSettings ? window.annieSettings.ui : ui;
+        if (u && u.gapless !== true && !(Number(u.crossfadeSec) > 0)) {
+          if (window.annieSettings) window.annieSettings.update({ gapless: true });
+          else { ui.gapless = true; save(); }
+          window.mine.engine('gapless.set', { on: true }).catch(function () { });
+          return true;
+        }
+      } catch (e) { }
+      return false;
+    }
+
+    function engineAbSwitch(path, offsetSec, fadeSec, loudGain) {
+      return window.mine.engine('play.abSwitch', { path: path, offsetSec: offsetSec, fadeSec: fadeSec, loudGain: loudGain }, 30000)
+        .catch(function (e) { return { ok: false, reason: 'rpc-error', message: String(e && e.message || e) }; });
+    }
+
+    async function startSession() {
+      if (uiRefs && !rt.blindOn) {
+        rt.pathA = String(uiRefs.inpA.value || '').trim();
+        rt.pathB = String(uiRefs.inpB.value || '').trim();
+        var stSec = Number(uiRefs.inStart.value); rt.startSec = Number.isFinite(stSec) && stSec >= 0 ? stSec : 30;
+      }
+      if (!L.isLocalAudioFile(rt.pathA)) { setNotice('请先选择音源 A（本机音频文件，可点「当前播放曲作 A」自动填入）', 'err'); return { ok: false, error: 'bad-pathA' }; }
+      if (!L.isLocalAudioFile(rt.pathB)) { setNotice('请先选择音源 B（点 B 行「选文件…」选择另一版本本地音频）', 'err'); return { ok: false, error: 'bad-pathB' }; }
+      if (typeof state === 'undefined' || typeof playAt !== 'function') { setNotice('播放器尚未就绪，请稍后再试', 'err'); return { ok: false, error: 'not-ready' }; }
+
+      if (rt.active) {
+        lsSet('annieplayer.abx.pathA', rt.pathA); lsSet('annieplayer.abx.pathB', rt.pathB);
+        setNotice(rt.blindOn ? '盲听会话已在进行中' : '对比会话已在进行中，可直接切换试听', 'ok');
+        return { ok: true, already: true };
+      }
+      lsSet('annieplayer.abx.pathA', rt.pathA); lsSet('annieplayer.abx.pathB', rt.pathB);
+      var gapChanged = ensureGaplessEnabled();
+      var reuseLive = !!(state.currentPath === rt.pathA && !state.currentStream && !state.currentCue && state.playing);
+      var startOff = reuseLive ? nowPos() : Math.max(0, rt.startSec || 0);
+      setNotice('正在接入音源 A…', '');
+      renderUi();
+
+      // 第一步：尝试用同流 play.abSwitch 直接切入 A（不重开声卡设备）
+      var r0 = await engineAbSwitch(rt.pathA, startOff, rt.fadeMs / 1000, 1);
+      if (!(r0 && r0.ok)) {
+        // 第二步：回退标准 playAt 正常起播 A（自动建混音流）
+        var qi = state.queue.findIndex(function (t) { return t && t.path === rt.pathA && !t.cue && !t.iso; });
+        if (qi < 0) { state.queue.push({ path: rt.pathA, name: baseName(rt.pathA).replace(/\.[^.]+$/, ''), dir: dirName(rt.pathA) }); qi = state.queue.length - 1; }
+        await playAt(qi, startOff);
+        var t0 = Date.now();
+        while (!state.playing && Date.now() - t0 < 3500) await sleep(80);
+        if (!state.playing) { setNotice('音源 A 起播失败，请检查文件是否存在或格式是否受支持', 'err'); return { ok: false, error: 'playA-failed' }; }
+      }
+      rt.active = true; rt.engineSlot = 'A'; rt.displayKind = 'A'; rt.blindOn = false; rt.abx = L.createAbxState();
+      rt.loopOn = false; if (uiRefs && uiRefs.chkLoop) uiRefs.chkLoop.checked = false;
+      if (!rt.timer) rt.timer = setInterval(tick, 100);
+      syncBlindMask();
+      setNotice('对比会话已开启（A 基准 · ' + baseName(rt.pathA) + '）' + (rt.pathA === rt.pathB ? ' · 提示：A 与 B 是同一文件，可作为盲听流程对照练习' : '') + (gapChanged ? ' · 已自动开启无缝播放以支持同流切换' : ''), 'ok');
+      return { ok: true };
+    }
+
+    async function switchTo(target, opts) {
+      var o = opts || {};
+      if (!rt.active) { setNotice('请先点击「开始对比 / 接入当前 A」开启会话', 'warn'); return { ok: false, error: 'not-active' }; }
+      if (target !== 'A' && target !== 'B') return { ok: false, error: 'bad-target' };
+      if (rt.busy) {
+        if (!o.silentJump) rt.pendingTarget = { target: target, opts: o };
+        return { ok: false, busy: true };
+      }
+      rt.busy = true;
+      try {
+        if (uiRefs && !o.silentJump) {
+          if (uiRefs.inFade) { var fv = Number(uiRefs.inFade.value); rt.fadeMs = Number.isFinite(fv) ? Math.max(30, Math.min(500, fv)) : rt.fadeMs; }
+          if (uiRefs.inComp) { var cv = Number(uiRefs.inComp.value); rt.bGainDb = Number.isFinite(cv) ? Math.max(-12, Math.min(12, cv)) : rt.bGainDb; }
+        }
+        var path = target === 'A' ? rt.pathA : rt.pathB;
+        var pos = Number.isFinite(o.offsetOverride) ? o.offsetOverride : nowPos();
+        var plan = L.planAbSwitch({ path: path, currentPosSec: pos, durationSec: state.duration, fadeSec: rt.fadeMs / 1000, bGainDb: rt.bGainDb, target: target });
+        if (!plan.ok) { if (!o.silentJump) setNotice(plan.error, 'err'); return { ok: false, error: plan.error }; }
+        var r = await engineAbSwitch(plan.path, plan.offsetSec, plan.fadeSec, plan.loudGain);
+        if (r && r.ok) {
+          rt.engineSlot = target;
+          // 关键：盲听标签只在显式指定 displayKind 时更新；同槽循环回跳（silentJump）保持原 displayKind 不变！
+          if (!o.silentJump) rt.displayKind = o.displayKind || target;
+          renderUi();
+          return { ok: true, resampled: !!r.resampled };
+        }
+        if (r && r.reason === 'superseded') return { ok: false, superseded: true };
+        var why = (r && (r.message || r.reason)) || '未知原因';
+        if (!o.silentJump) setNotice('切换未生效（仍在播放原声源，未打断听感）：' + why, 'err');
+        return { ok: false, error: why };
+      } finally {
+        rt.busy = false;
+        if (rt.pendingTarget && rt.active) {
+          var p = rt.pendingTarget; rt.pendingTarget = null;
+          switchTo(p.target, p.opts);
+        }
+      }
+    }
+
+    function tick() {
+      if (!rt.active) return;
+      if (typeof state === 'undefined') return;
+      if (state.currentStream || state.currentPath !== rt.pathA) { stopSession('播放已切换至队列其他曲目，A/B 对比已自动结束'); return; }
+      if (rt.loopOn && !rt.busy && L.shouldLoopJump({ loopOn: true, posSec: nowPos(), loopStart: rt.loopStart, loopEnd: rt.loopEnd })) {
+        switchTo(rt.engineSlot, { offsetOverride: rt.loopStart, silentJump: true }); // 同槽回跳不改 displayKind
+      }
+      if (uiRefs && uiRefs.posVal) uiRefs.posVal.textContent = '当前对齐进度 ' + fmtSec(nowPos());
+    }
+
+    function stopSession(msg) {
+      if (rt.timer) { clearInterval(rt.timer); rt.timer = 0; }
+      rt.active = false; rt.loopOn = false; rt.blindOn = false; rt.pendingTarget = null;
+      syncBlindMask();
+      setNotice(msg || '已结束对比会话（当前声音保持继续播放，不强行切歌；可直接点列表播放其他曲目）', '');
+    }
+
+    async function toggleFromHotkey() {
+      if (!rt.active) { setNotice('A/B 全局热键触发：当前未开始对比会话（请先在设置 → 播放开启对比）', 'warn'); return; }
+      // 盲听中按全局热键：在当前已知的盲听标签之间切换？盲听主用「换 X / 参考 A / 参考 B」。
+      // 非盲听时简单切到另一路；盲听中未在听参考则切到参考 A，在参考 A 则切参考 B。
+      var nextT = rt.engineSlot === 'A' ? 'B' : 'A';
+      if (!rt.blindOn) await switchTo(nextT, { displayKind: nextT });
+    }
+
+    var api = {
+      start: startSession,
+      stop: function () { stopSession(); },
+      toggle: toggleFromHotkey,
+      switchExplicit: function (target) { return switchTo(target, { displayKind: target }); },
+      getState: function () { return { active: rt.active, blindOn: rt.blindOn, loopOn: rt.loopOn, displayKind: rt.displayKind }; }
+    };
+    window.abxSession = api;
+
+    function renderUi() {
+      syncBlindMask();
+      if (!uiRefs) return;
+      var activeLabel = rt.active
+        ? ('会话进行中 · 当前播放：' + (rt.blindOn ? (rt.displayKind === 'X' ? '未知样本 X' : ('参考 ' + rt.displayKind)) : ('音源 ' + rt.displayKind + '（' + baseName(rt.displayKind === 'A' ? rt.pathA : rt.pathB) + '）')))
+        : '会话未开始（正常播放状态）';
+      uiRefs.statusLine.textContent = activeLabel;
+      uiRefs.statusLine.style.color = rt.active ? 'var(--am-accent, #fa2d55)' : 'inherit';
+      uiRefs.btnAB.textContent = rt.active ? (rt.displayKind === 'B' ? '⇄ 切到音源 A' : '⇄ 切到音源 B') : '⇄ 开始对比并切换';
+      uiRefs.btnAB.disabled = rt.blindOn; if (uiRefs.btnOnlyA) { uiRefs.btnOnlyA.disabled = rt.blindOn; uiRefs.btnOnlyB.disabled = rt.blindOn; }
+      if (uiRefs.btnBlind) uiRefs.btnBlind.textContent = rt.blindOn ? '退出 ABX 盲听' : '进入 ABX 盲听';
+      uiRefs.btnStop.style.opacity = rt.active ? '1' : '.55';
+      if (uiRefs.posVal) uiRefs.posVal.textContent = '当前对齐进度 ' + fmtSec(nowPos()) + (rt.active ? '' : '');
+
+      if (uiRefs.blindStatus) {
+        uiRefs.blindStatus.textContent = rt.blindOn
+          ? (rt.displayKind === 'X' ? '正在播放：未知样本 X（标签与路径已隐藏）' : '正在播放：参考 ' + rt.displayKind + '（仅供建立基准，不计分）')
+          : '盲听未开启（点上方「进入 ABX 盲听」开始随机测试）';
+      }
+      var sum = L.abxSummary(rt.abx);
+      if (uiRefs.scoreLine) uiRefs.scoreLine.textContent = '答对 ' + sum.correct + ' / ' + sum.total + (sum.total ? ('（正确率 ' + (Math.round(sum.rate * 1000) / 10) + '%）') : '');
+      if (uiRefs.verdictLine) {
+        uiRefs.verdictLine.textContent = sum.verdict + (sum.total ? '（单边 p = ' + (sum.pValue < 0.0001 ? '<0.0001' : sum.pValue.toFixed(4)) + '）' : '');
+        uiRefs.verdictLine.style.color = sum.significant ? '#3ddc97' : 'inherit';
+      }
+      if (uiRefs.noticeLine) {
+        uiRefs.noticeLine.textContent = rt.notice;
+        uiRefs.noticeLine.style.color = rt.noticeKind === 'err' ? '#ff6b6b' : (rt.noticeKind === 'ok' ? '#3ddc97' : (rt.noticeKind === 'warn' ? '#ffb84d' : 'inherit'));
+      }
+      if (uiRefs.inBComp) uiRefs.inBComp.disabled = false;
+      if (uiRefs.btnVoteA) { uiRefs.btnVoteA.disabled = !rt.blindOn; uiRefs.btnVoteB.disabled = !rt.blindOn; }
+    }
+
+    function mkNumInput(val, width, min, max, step) {
+      var i = document.createElement('input'); i.type = 'number'; i.value = String(val);
+      i.min = String(min); i.max = String(max); i.step = String(step || 1);
+      i.style.cssText = 'width:' + (width || 70) + 'px;height:26px;padding:0 6px;border:1px solid rgba(128,128,128,.35);border-radius:6px;background:rgba(128,128,128,.08);color:inherit;font-size:12px';
+      return i;
+    }
+
+    function buildAbxSection() {
+      var pg = pageEls.playback; if (!pg || pg.dataset.abxBuilt === '1') return;
+      pg.dataset.abxBuilt = '1';
+      var sec = section(pg, '音质 A/B 对比与 ABX 盲听（本地音源）');
+      sec.appendChild(el('div', 'set-hint', '用于对比同一首歌的不同版本（母带/抓轨/位深采样率规格）。切换在引擎混音流内同进度短淡化完成，不重开声卡输出设备；与全局快捷键「A/B 对比：切到另一路」配合可闭眼盲切。需 PCM 输出（开启无缝播放，默认已开）。'));
+
+      // A / B 文件行
+      function fileRow(labelText, which) {
+        var row = markItem(el('div', 'set-row'), 'AB 盲听 对比 音源 ' + which + ' ' + labelText);
+        row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap';
+        var lab = el('div'); lab.style.cssText = 'flex:0 0 92px;font-weight:600'; lab.textContent = labelText;
+        var inp = document.createElement('input'); inp.type = 'text'; inp.placeholder = which === 'A' ? '选择或粘贴本地文件路径 A' : '选择或粘贴本地文件路径 B（另一版本）';
+        inp.style.cssText = 'flex:1 1 260px;min-width:200px;height:28px;padding:0 8px;border:1px solid rgba(128,128,128,.35);border-radius:6px;background:rgba(128,128,128,.08);color:inherit;font-size:12px';
+        inp.onchange = function () { if (rt.blindOn) return; if (which === 'A') rt.pathA = inp.value.trim(); else rt.pathB = inp.value.trim(); };
+        var btnPick = el('button', 'btn-ghost', '选文件…');
+        btnPick.onclick = async function () {
+          if (rt.blindOn) return;
+          if (!window.mine.abxPickAudio) return;
+          var r = await window.mine.abxPickAudio().catch(function () { return null; });
+          if (r && r.ok && r.path) { inp.value = r.path; if (which === 'A') rt.pathA = r.path; else rt.pathB = r.path; setNotice((which === 'A' ? '已设置 A：' : '已设置 B：') + baseName(r.path), ''); }
+        };
+        var btnCur = null;
+        if (which === 'A') {
+          btnCur = el('button', 'btn-ghost', '当前播放曲作 A');
+          btnCur.onclick = function () {
+            if (rt.blindOn) return;
+            if (typeof state !== 'undefined' && state.currentPath && !state.currentStream) {
+              rt.pathA = state.currentPath; inp.value = rt.pathA;
+              // 若 B 还空着，顺便用所在目录提示用户去选另一版
+              setNotice('已将当前本地播放曲设为 A：' + baseName(rt.pathA), 'ok');
+            } else setNotice('当前没有本地文件正在播放（流媒体不能作为 A/B 本地对比音源）', 'warn');
+          };
+        }
+        var ctl = el('div'); ctl.style.cssText = 'display:flex;align-items:center;gap:6px;flex:1 1 320px;flex-wrap:wrap';
+        ctl.appendChild(inp); if (btnCur) ctl.appendChild(btnCur); ctl.appendChild(btnPick);
+        row.appendChild(lab); row.appendChild(ctl); sec.appendChild(row);
+        return inp;
+      }
+      var inpA = fileRow('基准音源 A', 'A');
+      var inpB = fileRow('对比音源 B', 'B');
+
+      // 参数行
+      var pRow = markItem(el('div', 'set-row'), 'AB 盲听 参数 淡化 起点 响度补偿');
+      pRow.style.cssText = 'display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:8px 0';
+      function param(label, inputEl, title) { var w = el('span'); w.style.cssText = 'display:inline-flex;align-items:center;gap:6px;font-size:12px'; w.title = title || ''; w.appendChild(el('span', '', label)); w.appendChild(inputEl); return w; }
+      var inStart = mkNumInput(rt.startSec, 64, 0, 36000, 1), inFade = mkNumInput(rt.fadeMs, 64, 30, 500, 10), inComp = mkNumInput(rt.bGainDb, 64, -12, 12, 0.5);
+      inStart.onchange = function () { var v = Number(inStart.value); rt.startSec = Number.isFinite(v) && v >= 0 ? v : 30; };
+      inFade.onchange = function () { var v = Number(inFade.value); rt.fadeMs = Number.isFinite(v) ? Math.max(30, Math.min(500, v)) : 50; inFade.value = String(rt.fadeMs); };
+      inComp.onchange = function () { var v = Number(inComp.value); rt.bGainDb = Number.isFinite(v) ? Math.max(-12, Math.min(12, v)) : 0; inComp.value = String(rt.bGainDb); };
+      pRow.appendChild(param('起播秒数', inStart, '未播放 A 时起播 A 的位置（正在播 A 时直接从当前进度接入）'));
+      pRow.appendChild(param('切换淡化(ms)', inFade, '30–80ms 适合盲听（引擎最低 30ms 防咔哒）'));
+      pRow.appendChild(param('B 补偿 dB', inComp, 'B 相对 A 的增益补偿（-12~+12dB），用于消除「更响即更好听」偏见'));
+      sec.appendChild(pRow);
+
+      // 主控制行
+      var mRow = el('div'); mRow.style.cssText = 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0';
+      var btnStart = el('button', 'btn-ghost', '开始对比 / 接入当前 A'), btnAB = el('button', 'btn-ghost', '⇄ 开始对比并切换'),
+          btnOnlyA = el('button', 'btn-ghost', '只听 A'), btnOnlyB = el('button', 'btn-ghost', '只听 B'), btnStop = el('button', 'btn-ghost', '结束对比');
+      btnStart.style.cssText = 'border-color:var(--am-accent,#fa2d55);color:var(--am-accent,#fa2d55);font-weight:600';
+      btnAB.style.cssText = 'font-weight:700;padding-left:16px;padding-right:16px';
+      btnStart.onclick = function () { startSession(); };
+      btnAB.onclick = async function () {
+        if (!rt.active) { var s = await startSession(); if (!s.ok) return; }
+        var nextT = rt.engineSlot === 'A' ? 'B' : 'A';
+        var r = await switchTo(nextT, { displayKind: nextT });
+        if (r && r.resampled) setNotice('已切到音源 ' + nextT + '（与当前混音采样率不同，已对齐重采样）', 'warn');
+      };
+      btnOnlyA.onclick = async function () { if (!rt.active) { var s = await startSession(); if (!s.ok) return; } switchTo('A', { displayKind: 'A' }); };
+      btnOnlyB.onclick = async function () { if (!rt.active) { var s = await startSession(); if (!s.ok) return; } switchTo('B', { displayKind: 'B' }); };
+      btnStop.onclick = function () { stopSession(); };
+      var statusLine = el('div'); statusLine.style.cssText = 'width:100%;font-weight:700;font-size:13px;margin-top:2px';
+      var posVal = el('div', 'set-hint', '当前对齐进度 0.0s'); posVal.style.marginTop = '0';
+      mRow.appendChild(btnStart); mRow.appendChild(btnAB); mRow.appendChild(btnOnlyA); mRow.appendChild(btnOnlyB); mRow.appendChild(btnStop);
+      sec.appendChild(mRow); sec.appendChild(statusLine); sec.appendChild(posVal);
+
+      // 片段循环行
+      var lRow = markItem(el('div', 'set-row'), 'AB 盲听 片段循环 loop 片段');
+      lRow.style.cssText = 'display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:8px 0';
+      var chkLoop = document.createElement('input'); chkLoop.type = 'checkbox';
+      var inLs = mkNumInput(rt.loopStart, 64, 0, 36000, 0.5), inLe = mkNumInput(rt.loopEnd, 64, 0, 36000, 0.5);
+      var labLoop = el('label'); labLoop.style.cssText = 'display:inline-flex;align-items:center;gap:6px;font-size:12px;cursor:pointer';
+      labLoop.appendChild(chkLoop); labLoop.appendChild(el('span', '', '循环片段（秒）'));
+      var btnUseCur = el('button', 'btn-ghost', '取当前进度作起点');
+      btnUseCur.onclick = function () { var p = Math.round(nowPos() * 10) / 10; inLs.value = String(p); inLe.value = String(Math.round((p + 12) * 10) / 10); applyLoopFromUi(true); };
+      function applyLoopFromUi(silent) {
+        var nr = L.normalizeLoopRange(inLs.value, inLe.value, typeof state !== 'undefined' ? state.duration : 0);
+        if (!nr.ok) { if (!silent) setNotice(nr.error, 'err'); rt.loopOn = false; chkLoop.checked = false; renderUi(); return false; }
+        rt.loopStart = nr.loopStart; rt.loopEnd = nr.loopEnd; inLs.value = String(nr.loopStart); inLe.value = String(nr.loopEnd);
+        return true;
+      }
+      chkLoop.onchange = function () {
+        if (chkLoop.checked) { if (!applyLoopFromUi(false)) return; if (!rt.active) setNotice('片段循环已就绪，请先开始对比会话', 'warn'); else setNotice('片段循环已开启：' + rt.loopStart + 's – ' + rt.loopEnd + 's', 'ok'); }
+        else setNotice('片段循环已关闭', '');
+        rt.loopOn = chkLoop.checked; renderUi();
+      };
+      inLs.onchange = inLe.onchange = function () { if (chkLoop.checked) { if (applyLoopFromUi(false)) { rt.loopOn = true; setNotice('循环片段已更新：' + rt.loopStart + 's – ' + rt.loopEnd + 's', 'ok'); } } };
+      lRow.appendChild(labLoop); lRow.appendChild(param('起', inLs)); lRow.appendChild(param('止', inLe)); lRow.appendChild(btnUseCur);
+      sec.appendChild(lRow);
+
+      // ABX 盲听区
+      var bBox = el('div'); bBox.style.cssText = 'margin-top:10px;padding:12px;border:1px solid rgba(128,128,128,.22);border-radius:10px;background:rgba(128,128,128,.04)';
+      bBox.appendChild(el('div', null, 'ABX 盲听测试（隐藏身份防心理暗示）')).style.cssText = 'font-weight:700;margin-bottom:6px';
+      bBox.appendChild(el('div', 'set-hint', '流程：先点「参考 A / 参考 B」建立听感基准 → 点「换一个新 X」随机抽取未知样本 → 对比 A/B 与 X 后投票「X 是 A / B」。盲听期间顶栏格式胶囊与 A/B 文件名自动模糊隐藏，退出盲听才恢复（防止文件名/编码信息剧透）。')).style.cssText = 'font-size:11px;line-height:1.6';
+      var bBtns1 = el('div'); bBtns1.style.cssText = 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px';
+      var btnBlind = el('button', 'btn-ghost', '进入 ABX 盲听'), btnRefA = el('button', 'btn-ghost', '▶ 参考 A'), btnRefB = el('button', 'btn-ghost', '▶ 参考 B'),
+          btnNewX = el('button', 'btn-ghost', '🎲 换一个新 X / 下一题'), btnHearX = el('button', 'btn-ghost', '▶ 试听当前 X');
+      btnBlind.style.cssText = 'font-weight:700';
+      btnBlind.onclick = async function () {
+        if (rt.blindOn) { rt.blindOn = false; rt.displayKind = rt.engineSlot; syncBlindMask(); setNotice('已退出盲听（对比会话仍保持，文件名与胶囊已恢复显示）', ''); btnBlind.textContent = '进入 ABX 盲听'; return; }
+        if (!rt.active) { var s = await startSession(); if (!s.ok) return; }
+        rt.blindOn = true; rt.abx = L.createAbxState();
+        btnBlind.textContent = '退出 ABX 盲听';
+        syncBlindMask();
+        setNotice('已进入盲听：建议先点「参考 A / 参考 B」熟悉声音，再点「换一个新 X」开始答题', 'ok');
+        // 先播参考 A 让用户立即听到基准，同时 UI 只显示「参考 A」
+        switchTo('A', { displayKind: 'A' });
+      };
+      btnRefA.onclick = function () { if (!rt.blindOn) return setNotice('请先点「进入 ABX 盲听」', 'warn'); switchTo('A', { displayKind: 'A' }); };
+      btnRefB.onclick = function () { if (!rt.blindOn) return setNotice('请先点「进入 ABX 盲听」', 'warn'); switchTo('B', { displayKind: 'B' }); };
+      btnNewX.onclick = async function () {
+        if (!rt.blindOn) return setNotice('请先点「进入 ABX 盲听」再抽题', 'warn');
+        var skipped = rt.abx.currentX && !rt.abx.lastAnswer;
+        rt.abx = L.nextAbxTrial(rt.abx, cryptoRng);
+        setNotice(skipped ? '已换一个新 X（上一题未投票自动跳过不计分）' : '已抽取新题 X，可对比参考 A/B 后投票', '');
+        await switchTo(rt.abx.currentX, { displayKind: 'X' });
+      };
+      btnHearX.onclick = async function () {
+        if (!rt.blindOn) return setNotice('请先点「进入 ABX 盲听」', 'warn');
+        if (!rt.abx.currentX) rt.abx = L.nextAbxTrial(rt.abx, cryptoRng);
+        await switchTo(rt.abx.currentX, { displayKind: 'X' });
+      };
+      bBtns1.appendChild(btnBlind); bBtns1.appendChild(btnRefA); bBtns1.appendChild(btnRefB); bBtns1.appendChild(btnNewX); bBtns1.appendChild(btnHearX);
+      var blindStatus = el('div'); blindStatus.style.cssText = 'font-weight:600;font-size:13px;margin-top:8px';
+
+      var voteRow = el('div'); voteRow.style.cssText = 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px';
+      var btnVoteA = el('button', 'btn-ghost', '投票：X 是 A'), btnVoteB = el('button', 'btn-ghost', '投票：X 是 B'),
+          btnResetStat = el('button', 'btn-ghost', '清空统计重测');
+      function doVote(p) {
+        if (!rt.blindOn) return;
+        var v = L.voteAbx(rt.abx, p);
+        if (!v.ok) { setNotice(v.error, 'warn'); return; }
+        rt.abx = v.state;
+        var la = rt.abx.lastAnswer;
+        setNotice('第 ' + rt.abx.total + ' 题：' + (la.correct ? '✔ 答对！' : '✘ 答错') + '，本轮 X 实际是「' + la.xWas + '」。可点「换一个新 X」继续下一题。', la.correct ? 'ok' : 'warn');
+      }
+      btnVoteA.onclick = function () { doVote('A'); };
+      btnVoteB.onclick = function () { doVote('B'); };
+      btnResetStat.onclick = function () { rt.abx = L.createAbxState(); setNotice('盲听统计已清零，当前 X 也已重置（点「换一个新 X」重新抽题）', ''); };
+      voteRow.appendChild(btnVoteA); voteRow.appendChild(btnVoteB); voteRow.appendChild(btnResetStat);
+
+      var scoreLine = el('div', 'abx-score-line'); scoreLine.style.cssText = 'font-weight:700;margin-top:8px;font-size:13px';
+      var verdictLine = el('div', 'set-hint abx-verdict-line'); verdictLine.style.cssText = 'margin-top:4px;line-height:1.5';
+      bBox.appendChild(bBtns1); bBox.appendChild(blindStatus); bBox.appendChild(voteRow); bBox.appendChild(scoreLine); bBox.appendChild(verdictLine);
+      sec.appendChild(bBox);
+
+      var noticeLine = el('div', 'set-hint abx-notice-line'); noticeLine.style.cssText = 'margin-top:8px;line-height:1.5';
+      sec.appendChild(noticeLine);
+
+      uiRefs = {
+        inpA: inpA, inpB: inpB, inStart: inStart, inFade: inFade, inComp: inComp, inBComp: inComp,
+        statusLine: statusLine, posVal: posVal, btnAB: btnAB, btnOnlyA: btnOnlyA, btnOnlyB: btnOnlyB, btnStop: btnStop,
+        chkLoop: chkLoop, blindStatus: blindStatus, btnVoteA: btnVoteA, btnVoteB: btnVoteB,
+        scoreLine: scoreLine, verdictLine: verdictLine, noticeLine: noticeLine, btnBlind: btnBlind
+      };
+      btnBlind.textContent = rt.blindOn ? '退出 ABX 盲听' : '进入 ABX 盲听';
+      renderUi();
+      onOpenHooks.push(function () { renderUi(); });
+    }
+
+    onOpenHooks.push(function () { buildAbxSection(); renderUi(); });
+    buildAbxSection();
+  })();
+
   document.getElementById('btn-settings').onclick = function () { togglePanel(); };
   // 快捷键：Ctrl+, 开关设置中心；Esc 关闭
   document.addEventListener('keydown', function (e) {

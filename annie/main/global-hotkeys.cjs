@@ -14,6 +14,7 @@ const HK_ACTIONS = [
   { id: 'dlyrics', label: '显示 / 隐藏桌面歌词', hint: '开关桌面歌词 V2 窗口', def: ['', ''] },
   { id: 'lockLyrics', label: '锁定 / 解锁桌面歌词', hint: '锁定后鼠标穿透（解锁通过主窗口指令，安全可逆）', def: ['', ''] },
   { id: 'immersion', label: '进入 / 退出 AM 沉浸模式', hint: '仅在 AM 界面主题下生效', def: ['', ''] },
+  { id: 'abToggle', label: 'A/B 对比：切到另一路', hint: '在 A/B 音质对比会话中同进度切换另一路（闭眼盲切）', def: ['', ''] },
 ];
 
 const DEFAULT_HK_MAP = {};

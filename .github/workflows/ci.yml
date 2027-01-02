@@ -38,6 +38,9 @@ jobs:
       - name: 全局快捷键自定义纯逻辑测试
         run: node scripts/global-hotkeys-test.js
 
+      - name: A/B 对比与 ABX 盲听纯逻辑测试
+        run: node scripts/abx-logic-test.js
+
       - name: 诊断包扩展与快照恢复测试
         run: node scripts/p1-diag-snapshot-test.js
 

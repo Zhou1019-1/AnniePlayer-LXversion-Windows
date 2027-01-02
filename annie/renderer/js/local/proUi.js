@@ -632,6 +632,9 @@
       if (!window.mine.lyricsV2State || !window.mine.lyricsV2Command) return;
       window.mine.lyricsV2State().then(s => window.mine.lyricsV2Command('set-lock', { locked: !(s && s.locked) })).catch(() => { });
     }
+    else if (action === 'abToggle') {
+      if (window.abxSession && typeof window.abxSession.toggle === 'function') window.abxSession.toggle();
+    }
     else if (action === 'immersion') {
       try {
         const AM = window.__annieAMInternal;
